@@ -1,10 +1,10 @@
 #pragma once 
-///@file kd3.hpp
-///@author karurochari
-///@brief Main header file for a kd-tree, usually the one you want to use if not on embedded devices
-///@date 2026-05-04
-///
-///@copyright Copyright (c) 2026
+/// @file kd3.hpp
+/// @author karurochari
+/// @brief Main header file for a kd-tree, usually the one you want to use if not on embedded devices
+/// @date 2026-05-04
+/// 
+/// @copyright Copyright (c) 2026
 
 #include <span>
 #include <vector>

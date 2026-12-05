@@ -1,7 +1,7 @@
 #pragma once 
 /// @file query.hpp
 /// @author karurochari
-/// @brief Lightweight & embedded-friendly side of the kd3 library, without memory allocations.
+/// @brief Offloadable & embedded-friendly side of the kd3 library, without memory allocations.
 /// @date 2026-05-04
 /// 
 /// @copyright Copyright (c) 2026
@@ -205,10 +205,9 @@ struct cfg_t{
     bool has_aabb = true;
     /// Width (in floats) for the hand-written SIMD query view: 0 = native, else 8/16.
     size_t vector_width = 0;
-    /// Width of the traversal's index/stack values. 32 is enough for any tree
-    /// (< 4G nodes) and avoids 64-bit arithmetic on GPU targets. 64 keeps the
-    /// historical size_t behaviour.
-    size_t index_bits = 32;
+    /// Width of the traversal's index/stack values.
+    /// `size_t` behaviour everywhere, or 32 to force the compact form.
+    size_t index_bits = (KD3_DEVICE || sizeof(size_t) < 8) ? 32 : 64;
 };
 
 namespace detail {
@@ -224,6 +223,8 @@ inline constexpr bool valid_cfg = [] {
                       || Cfg.vector_width == 16,
                   "kd3: cfg.vector_width must be 0 (native), 8, or 16");
     static_assert(Cfg.simd_parallelism > 0, "kd3: cfg.simd_parallelism must be > 0");
+    static_assert(Cfg.index_bits == 32 || Cfg.index_bits == 64,
+                  "kd3: cfg.index_bits must be 32 or 64");
     return true;
 }();
 

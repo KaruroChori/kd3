@@ -9,7 +9,7 @@ It is not the most complete nor the most flexible library out there, but it is w
 - **Header-Only:** drop `include/kd3/*` into your project, and you are good to go. You are not tied to `xmake` as you build system of choice.  
 - **Extremely fast!** Like for real! k-NN queries in most scenarios are significantly faster compared to [nanoflann](https://github.com/jlblancoc/nanoflann), please check the complete [benchmarking docs](./docs/FAQS.md) for a comparative overview.
 - **Trivially Offloadable:** queries are executed through a non-owning `KdTreeView`, making the search logic trivially copyable and perfectly suited for GPU offloading, embedded computing and storage via memory mapped files.
-- **Highly compatible:** `query.hpp` can compile for C++23, CUDA, [vcc](https://shady-gang.github.io/vcc/) and virtually any embedded freestanding target. 
+- **Highly compatible:** `query.hpp` can compile for C++23, CUDA, OpenMP, [vcc](https://shady-gang.github.io/vcc/) and virtually any embedded freestanding target. 
 - **SIMD Optimized:** tree leaves are formatted as Structure-of-Arrays (SoA), allowing distance calculations to be fully vectorized in bulk. We offer custom kernels for several platorms.
 - **Predicate-Constrained Queries:** `_if` variants of query functions, to filter candidates inside traversal instead of post-filtering results.
 - **Zero-Allocation:** traversal uses a bounded local stack and in-place buffer manipulation. Building can work on statically allocated buffers, and the tree size is deterministically determined by construction. No `std::vector` polluting your codebase (but we have utility wrappers using dynamic memory if desired).  
@@ -194,6 +194,8 @@ This runs a leaf-size by tree-size characterization over uniform random points a
 
 `sweep` and `benchmarks.comparative` both query through the "scalar" `KdTree` path. They do **not** use the hand-written SIMD `KdTreeViewSIMD`; that view is measured separately by the microbenchmarks and `leafscenes`.
 
+SIMD is experimental and not a blanket win: the best leaf size and the scalar/SIMD crossover depend on the query and data distribution, 1-NN can lose to scalar, and the register-resident k-NN kernel only applies to a limited `k` range (AVX2 4–8, AVX-512 8–16, NEON 4). See [docs/optimizing.md](./docs/optimizing.md) before switching a workload to it.
+
 For proper benchmarking against structured synthetic distributions and real-world point clouds (Stanford scans, GeoNames cities, LiDAR tiles) instead of uniform random points:
 
 ```sh
@@ -243,7 +245,7 @@ There is no good reason for us to build and distribute binary releases of this l
 Feel free to contact me if you need a different arrangement for your application.
 
 [^1]: Yes you are allowed to throw up.
-[^2]: Unlike most of my other projects, GPU support here is via a custom GLSL implementation of the query functions and not OpenMP offloading, but it would be nice to test that as well 😊.
+[^2]: Unlike most of my other projects, GPU support here is via a custom GLSL implementation and OpenGL context, but it might not be the [best choice](./docs/gpu-cheatsheet.md) 😊.
 [^3]: The plan is to avoid shipping glsl files to be imported, but to add a script (also invokable via CLI) to generate them, so to allow more freedom in integration.
 [^4]: Experimental! And less configurable compared to the implementation on host. It is possible this will break in future releases as I might be interested exporing [slang](https://shader-slang.org/). It can be compiled to spirv via [glslc]() and run on vulkan for a significant boost in performance on some platforms.
 [^5]: The dataset is sourced externally and converted before in a more raw binary for consumption.

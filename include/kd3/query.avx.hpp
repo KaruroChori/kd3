@@ -146,6 +146,17 @@ struct TopK16 {
 }  // namespace simd_detail
 
 /// @brief SIMD view over a kd-tree; same storage and interface as KdTreeView.
+///
+/// @note This backend is experimental. The scalar/SIMD crossover and the best
+/// `leaf_size` are distribution- and query-dependent; do not assume SIMD is a
+/// blanket speedup. Profile the concrete workload instead. In particular, the
+/// 1-NN kernel can be slower than the scalar path on non-uniform clouds, while
+/// distance² often benefits at smaller leaves.
+///
+/// @note k-NN uses the register-resident top-k kernel only when
+/// `(W / 8) * knn_topk_min <= k <= W` (for AVX2: 4–8; for AVX-512: 8–16).
+/// Outside that range it uses `knn_heap_wide`: vectorized leaf distances plus
+/// a scalar max-heap. Benchmark the `k` values you actually use.
 template <typename Limits, cfg_t _cfg>
 class KdTreeViewSIMD : private KdTreeView<Limits,_cfg>{
 public:
