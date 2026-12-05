@@ -170,6 +170,56 @@ public:
         return view().query_ray(ro, rd, max_t, radius);
     }
 
+    /// @brief Forwarding wrapper for `query_splat`.
+    ///
+    /// Treats every point as an axis-aligned box of half-size `half_extent` and
+    /// returns the box *entry* parameter. Distinct from `query_ray`, which uses
+    /// the exact point-to-ray distance and reports the closest approach.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`).
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param half_extent Half-size of the box around each point, in world units.
+    /// @return The first box entry (parameter and payload id), or error.
+    KD3_INLINE std::expected<RayHit, error_t> query_splat(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t half_extent={}) const noexcept {
+        return view().query_splat(ro, rd, max_t, half_extent);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_splat`.
+    KD3_INLINE std::expected<RayHit, error_t> query_splat_inline(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t half_extent={}) const noexcept {
+        return view().query_splat_inline(ro, rd, max_t, half_extent);
+    }
+
+    /// @brief Forwarding wrapper for `query_splat_if`.
+    ///
+    /// The predicate is a hard filter evaluated per candidate box.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param half_extent Half-size of the box around each point, in world units.
+    /// @return The first accepted box entry (parameter and payload id), or error.
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_splat_if(const point_t ro, const point_t rd, Accept&& accept, scalar_t max_t=Limits::INF, scalar_t half_extent={}) const noexcept {
+        return view().query_splat_if(ro, rd, accept, max_t, half_extent);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_splat_if`.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param half_extent Half-size of the box around each point, in world units.
+    /// @return The first accepted box entry (parameter and payload id), or error.
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_splat_if_inline(const point_t ro, const point_t rd, Accept&& accept, scalar_t max_t=Limits::INF, scalar_t half_extent={}) const noexcept {
+        return view().query_splat_if_inline(ro, rd, accept, max_t, half_extent);
+    }
+
     /// @brief Forwarding wrapper for `query_ray_if`.
     ///
     /// The predicate is a hard filter evaluated per candidate point.

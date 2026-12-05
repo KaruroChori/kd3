@@ -1,4 +1,5 @@
-// Scalar-vs-SIMD query micro-benchmark for include/kd3/query.avx.hpp.
+// Scalar-vs-SIMD query micro-benchmark for the hand-written query kernels
+// (include/kd3/query.avx.hpp on x86, include/kd3/query.neon.hpp on AArch64).
 #include <kd3/kd3.hpp>
 
 #include <algorithm>
@@ -24,6 +25,7 @@ static const char* isa_label() {
     constexpr std::size_t native = kd3::simd_native_width();
     if constexpr (native == 16) return bench_vector_width == 8 ? "avx512/vw8" : "avx512";
     else if constexpr (native == 8) return "avx2";
+    else if constexpr (native == 4) return "neon";
     else return "scalar";
 }
 

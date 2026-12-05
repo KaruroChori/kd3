@@ -43,7 +43,7 @@ target("kd3_headers")
         local ver = version
         local ma, mi, pa = ver:match("^(%d+)%.?(%d*)%.?(%d*)")
         local f = io.open(path.join(os.projectdir(), "include/kd3/version.h"), "w")
-        f:write("#pragma once\n\n")
+        -- f:write("#pragma once\n\n")
         f:write("#define KD3_VERSION_MAJOR " .. (ma or "0") .. "\n")
         f:write("#define KD3_VERSION_MINOR " .. (mi or "0") .. "\n")
         f:write("#define KD3_VERSION_PATCH " .. (pa or "0") .. "\n")
@@ -182,8 +182,6 @@ target("example.mutable")
     add_files("examples/mutable/main.cpp")
     add_includedirs("include", {public=true})
     add_packages(omp_package)
-    -- Dodge the known GCC auto-vectorizer bug in the builder (see README).
-    add_cxxflags("-fno-tree-vectorize")
     if is_mode("release") then
         set_optimize("fastest")
         if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
@@ -293,8 +291,6 @@ if has_config("with_mutable_bench") then
         add_packages(omp_package)
         add_packages("nanoflann")
         add_defines("KD3_USE_SIMD_QUERY")
-        -- Dodge the known GCC auto-vectorizer bug in the builder.
-        add_cxxflags("-fno-tree-vectorize")
         if is_mode("release") then
             set_optimize("fastest")
             if has_config("native") then add_cxflags("-ffast-math", "-march=native") end

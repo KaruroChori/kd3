@@ -300,7 +300,7 @@ int main(int argc, char** argv) {
         build_points[i].coords[0] = master_points[i].position.x;
         build_points[i].coords[1] = master_points[i].position.y;
         build_points[i].coords[2] = master_points[i].position.z;
-        build_points[i].payload_id = i;
+        build_points[i].payload_id = static_cast<decltype(build_points[i].payload_id)>(i);
     }
 
     // 2. Build KdTree natively utilizing LEAF_SIZE = 8 for 1:1 GLSL SSBO matching
@@ -460,13 +460,13 @@ void main() {
     }
 
     // Allocate & populate SSBOs
-    unsigned int surfel_ssbo = rlLoadShaderBuffer(g_surfels.size() * sizeof(GpuSurfel), g_surfels.data(), RL_DYNAMIC_DRAW);
-    unsigned int vals_ssbo   = rlLoadShaderBuffer(view.split_vals.size() * sizeof(float), (void*)view.split_vals.data(), RL_DYNAMIC_DRAW);
-    unsigned int dims_ssbo   = rlLoadShaderBuffer(view.split_dims.size() * sizeof(uint64_t), (void*)view.split_dims.data(), RL_DYNAMIC_DRAW);
-    unsigned int bks_ssbo    = rlLoadShaderBuffer(view.buckets.size() * sizeof(TreeType::LeafBucket), (void*)view.buckets.data(), RL_DYNAMIC_DRAW);
+    unsigned int surfel_ssbo = rlLoadShaderBuffer(static_cast<unsigned int>(g_surfels.size() * sizeof(GpuSurfel)), g_surfels.data(), RL_DYNAMIC_DRAW);
+    unsigned int vals_ssbo   = rlLoadShaderBuffer(static_cast<unsigned int>(view.split_vals.size() * sizeof(float)), (void*)view.split_vals.data(), RL_DYNAMIC_DRAW);
+    unsigned int dims_ssbo   = rlLoadShaderBuffer(static_cast<unsigned int>(view.split_dims.size() * sizeof(uint64_t)), (void*)view.split_dims.data(), RL_DYNAMIC_DRAW);
+    unsigned int bks_ssbo    = rlLoadShaderBuffer(static_cast<unsigned int>(view.buckets.size() * sizeof(TreeType::LeafBucket)), (void*)view.buckets.data(), RL_DYNAMIC_DRAW);
     unsigned int boxes_ssbo  = 0;
     if constexpr (TreeType::cfg.has_aabb) {
-        boxes_ssbo = rlLoadShaderBuffer(view.node_boxes.size() * sizeof(typename TreeType::NodeBox), (void*)view.node_boxes.data(), RL_DYNAMIC_DRAW);
+        boxes_ssbo = rlLoadShaderBuffer(static_cast<unsigned int>(view.node_boxes.size() * sizeof(typename TreeType::NodeBox)), (void*)view.node_boxes.data(), RL_DYNAMIC_DRAW);
     }
 
     std::vector<Color> fb(W * H);

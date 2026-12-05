@@ -48,6 +48,12 @@ static void check_ray(const std::vector<PtOf<Tree>>& coords, std::mt19937& g, st
     kd3test::run_ray<Tree, typename Tree::view_t>(coords, g, nrays, radius);
 }
 
+template <class Tree>
+static void check_splat(const std::vector<PtOf<Tree>>& coords, std::mt19937& g,
+                        std::size_t nrays, float half_extent) {
+    kd3test::run_splat<Tree, typename Tree::view_t>(coords, g, nrays, half_extent);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -219,6 +225,29 @@ TEST_CASE("ray queries match brute force (radius 0 and >0)") {
     };
     kd3test::run_ray_if<T_plain, typename T_plain::view_t>(c, g, 300, 0.0f, accept);
     kd3test::run_ray_if<T_aabb, typename T_aabb::view_t>(c, g, 300, 5.0f, accept);
+}
+
+TEST_CASE("splat queries match brute force (half-extent 0 and >0)") {
+    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = false}>;
+    using T_aabb = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = true}>;
+    std::mt19937 g(5);
+    auto c = make_coords<3>(g, 500);
+    check_splat<T_plain>(c, g, 300, 0.0f);
+    check_splat<T_aabb>(c, g, 300, 0.0f);
+    check_splat<T_plain>(c, g, 300, 5.0f);
+    check_splat<T_aabb>(c, g, 300, 5.0f);
+    // Large enough that most rays actually enter a box.
+    check_splat<T_plain>(c, g, 300, 40.0f);
+    check_splat<T_aabb>(c, g, 300, 40.0f);
+    // Exact zero components in rd (axis-aligned / planar directions).
+    kd3test::run_splat_axes<T_plain, typename T_plain::view_t>(c);
+    kd3test::run_splat_axes<T_aabb, typename T_aabb::view_t>(c);
+
+    auto accept = [](std::uint32_t id, const auto& ro, const auto& rd) {
+        return (id % 3u) != 0u || ro[0] + rd[0] >= 0.0f;
+    };
+    kd3test::run_splat_if<T_plain, typename T_plain::view_t>(c, g, 300, 0.0f, accept);
+    kd3test::run_splat_if<T_aabb, typename T_aabb::view_t>(c, g, 300, 40.0f, accept);
 }
 
 TEST_CASE("dimensionality: 2D and 4D 1-NN match brute force") {

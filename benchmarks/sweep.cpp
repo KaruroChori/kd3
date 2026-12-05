@@ -5,8 +5,10 @@
 /// Runs a leaf-size x tree-size characterization sweep for any subset of the
 /// four benchmarked configurations (base / aabb / fast / fast-aabb), reporting
 /// query latency percentiles and build times to kd3_sweep_report.html.
+/// This measures the scalar KdTree path; KdTreeViewSIMD is not used here.
 ///
-/// Usage: xmake run sweep [--configs=base,aabb,fast,fast-aabb] [--quick]
+/// Usage: xmake run sweep [--configs=base,aabb,fast,fast-aabb] [--sizes=100000,500000,...]
+///                        [--trials=N] [--quick]
 
 #include <vector>
 #include <chrono>
@@ -16,6 +18,8 @@
 #include <fstream>
 #include <algorithm>
 #include <iomanip>
+#include <string>
+#include <stdexcept>
 
 #include <kd3/kd3.hpp>
 
@@ -177,6 +181,8 @@ void sweep_config(const SweepConfig& sc, const std::vector<size_t>& tree_sizes, 
 int main(int argc, char** argv) {
     int TRIALS = 5;
     bool quick = false;
+    std::vector<size_t> tree_sizes = {100'000,      500'000,  1'000'000, 5'000'000,
+                                      10'000'000, 50'000'000, 100'000'000};
     std::vector<const SweepConfig*> selected;
     for (const auto& c : kConfigs) selected.push_back(&c);
 
@@ -184,6 +190,41 @@ int main(int argc, char** argv) {
         const std::string arg = argv[i];
         if (arg == "--quick") {
             quick = true;
+        } else if (arg.rfind("--sizes=", 0) == 0) {
+            tree_sizes.clear();
+            std::string values = arg.substr(8);
+            size_t pos = 0;
+            while (pos <= values.size()) {
+                size_t comma = values.find(',', pos);
+                std::string one = values.substr(pos, comma == std::string::npos
+                                                        ? std::string::npos
+                                                        : comma - pos);
+                if (!one.empty()) {
+                    try {
+                        const unsigned long long n = std::stoull(one);
+                        if (n == 0) throw std::invalid_argument("zero");
+                        tree_sizes.push_back(static_cast<size_t>(n));
+                    } catch (...) {
+                        std::cerr << "[warn] invalid tree size \"" << one << "\"\n";
+                    }
+                }
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
+            if (tree_sizes.empty()) {
+                std::cerr << "--sizes= did not contain any valid tree size.\n";
+                return 1;
+            }
+        } else if (arg.rfind("--trials=", 0) == 0) {
+            try {
+                TRIALS = std::stoi(arg.substr(9));
+            } catch (...) {
+                std::cerr << "[warn] invalid trial count \"" << arg.substr(9) << "\"\n";
+            }
+            if (TRIALS < 1) {
+                std::cerr << "--trials= must be at least 1.\n";
+                return 1;
+            }
         } else if (arg.rfind("--configs=", 0) == 0) {
             selected.clear();
             std::string names = arg.substr(10);
@@ -211,8 +252,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::vector<size_t> tree_sizes = {100'000,      500'000,  1'000'000, 5'000'000,
-                                      10'000'000, 50'000'000, 100'000'000};
     if (quick) {
         TRIALS = 1;
         tree_sizes = {10'000, 100'000};

@@ -150,6 +150,26 @@ TEST_CASE("simd: ray queries match brute force (radius 0 and >0)") {
     kd3test::run_ray_if<T_aabb::Tree, T_aabb::View>(c, g, 300, 5.0f, accept);
 }
 
+TEST_CASE("simd: splat queries match brute force (half-extent 0 and >0)") {
+    using T_plain = Simd<Limits3, {.leaf_size = 8, .has_aabb = false}>;
+    using T_aabb = Simd<Limits3, {.leaf_size = 8, .has_aabb = true}>;
+    std::mt19937 g(5);
+    auto c = kd3test::make_coords<3>(g, 500);
+    kd3test::run_splat<T_plain::Tree, T_plain::View>(c, g, 300, 0.0f);
+    kd3test::run_splat<T_aabb::Tree, T_aabb::View>(c, g, 300, 0.0f);
+    kd3test::run_splat<T_plain::Tree, T_plain::View>(c, g, 300, 5.0f);
+    kd3test::run_splat<T_aabb::Tree, T_aabb::View>(c, g, 300, 5.0f);
+    kd3test::run_splat<T_aabb::Tree, T_aabb::View>(c, g, 300, 40.0f);
+    kd3test::run_splat_axes<T_plain::Tree, T_plain::View>(c);
+    kd3test::run_splat_axes<T_aabb::Tree, T_aabb::View>(c);
+
+    auto accept = [](std::uint32_t id, const auto& ro, const auto& rd) {
+        return (id % 3u) != 0u || ro[0] + rd[0] >= 0.0f;
+    };
+    kd3test::run_splat_if<T_plain::Tree, T_plain::View>(c, g, 300, 0.0f, accept);
+    kd3test::run_splat_if<T_aabb::Tree, T_aabb::View>(c, g, 300, 40.0f, accept);
+}
+
 TEST_CASE("simd: dimensionality 2D and 4D 1-NN match brute force") {
     using T2 = Simd<Limits2, {.leaf_size = 8, .has_aabb = true}>;
     using T4 = Simd<Limits4, {.leaf_size = 8, .has_aabb = true}>;

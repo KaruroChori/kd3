@@ -160,6 +160,67 @@ bool brute_ray_if(const std::vector<Pt<D>>& c, const Pt<D>& ro, const Pt<D>& rd,
     return hit;
 }
 
+/// Entry parameter of a ray into the axis-aligned box of half-size @p e around @p p.
+/// Returns false when the ray misses the box. Mirrors KdTreeView::query_splat.
+template <std::size_t D>
+bool splat_entry(const Pt<D>& p, const Pt<D>& ro, const Pt<D>& rd, float e, float& out_t) {
+    float tn = 0.0f;
+    float tf = std::numeric_limits<float>::infinity();
+    for (std::size_t d = 0; d < D; ++d) {
+        const float delta = p[d] - ro[d];
+        if (rd[d] == 0.0f) {
+            if (delta > e || delta < -e) return false;
+        } else {
+            const float inv = 1.0f / rd[d];
+            const float ext = e * std::fabs(inv);
+            tn = std::max(tn, delta * inv - ext);
+            tf = std::min(tf, delta * inv + ext);
+            if (tn > tf) return false;
+        }
+    }
+    out_t = tn;
+    return true;
+}
+
+template <std::size_t D>
+bool brute_splat(const std::vector<Pt<D>>& c, const Pt<D>& ro, const Pt<D>& rd, float max_t,
+                 float half_extent, float& out_t, std::uint32_t& out_id) {
+    float best = max_t;
+    std::uint32_t id = std::numeric_limits<std::uint32_t>::max();
+    bool hit = false;
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        float tn;
+        if (!splat_entry(c[i], ro, rd, half_extent, tn)) continue;
+        if (tn >= best) continue;
+        best = tn;
+        id = static_cast<std::uint32_t>(i);
+        hit = true;
+    }
+    out_t = best;
+    out_id = id;
+    return hit;
+}
+
+template <std::size_t D, class Pred>
+bool brute_splat_if(const std::vector<Pt<D>>& c, const Pt<D>& ro, const Pt<D>& rd, float max_t,
+                    float half_extent, Pred&& pred, float& out_t, std::uint32_t& out_id) {
+    float best = max_t;
+    std::uint32_t id = std::numeric_limits<std::uint32_t>::max();
+    bool hit = false;
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        if (!pred(static_cast<std::uint32_t>(i), ro, rd)) continue;
+        float tn;
+        if (!splat_entry(c[i], ro, rd, half_extent, tn)) continue;
+        if (tn >= best) continue;
+        best = tn;
+        id = static_cast<std::uint32_t>(i);
+        hit = true;
+    }
+    out_t = best;
+    out_id = id;
+    return hit;
+}
+
 template <class Q>
 using PtOf = typename Q::point_t;
 
@@ -280,6 +341,102 @@ void check_ray(const Q& q, const std::vector<PtOf<Q>>& coords, std::mt19937& g, 
     }
 }
 
+template <class Q>
+void check_splat(const Q& q, const std::vector<PtOf<Q>>& coords, std::mt19937& g,
+                 std::size_t nrays, float half_extent) {
+    using P = PtOf<Q>;
+    P mn, mx;
+    for (std::size_t d = 0; d < Dim<Q>; ++d) { mn[d] = 1e30f; mx[d] = -1e30f; }
+    for (const auto& p : coords)
+        for (std::size_t d = 0; d < Dim<Q>; ++d) {
+            mn[d] = std::min(mn[d], p[d]);
+            mx[d] = std::max(mx[d], p[d]);
+        }
+    float diag = 0.0f;
+    for (std::size_t d = 0; d < Dim<Q>; ++d) diag += (mx[d] - mn[d]) * (mx[d] - mn[d]);
+    diag = std::sqrt(diag);
+    const float max_t = diag;
+
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (std::size_t r = 0; r < nrays; ++r) {
+        P ro, rd;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) ro[d] = mn[d] + u(g) * (mx[d] - mn[d]);
+        float l = 0.0f;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) { rd[d] = nd(g); l += rd[d] * rd[d]; }
+        l = std::sqrt(l);
+        if (l < 1e-6f) continue;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) rd[d] /= l;
+
+        float bt;
+        std::uint32_t bid;
+        const bool bhit =
+            brute_splat<Dim<Q>>(coords, ro, rd, max_t, half_extent, bt, bid);
+
+        auto res = q.query_splat_inline(ro, rd, max_t, half_extent);
+        REQUIRE(res.has_value() == bhit);
+        if (!bhit) continue;
+
+        CHECK(close(res->t, bt, 1e-3f));
+        CHECK(res->payload_id < coords.size());
+        // Ties are possible: verify the reported point is itself a candidate
+        // whose entry parameter matches the reported t.
+        if (res->payload_id < coords.size()) {
+            float entry;
+            CHECK(splat_entry(coords[res->payload_id], ro, rd, half_extent, entry));
+            CHECK(close(entry, res->t, 1e-3f));
+            CHECK(entry <= max_t);
+        }
+    }
+}
+
+template <class Q, class Pred>
+void check_splat_if(const Q& q, const std::vector<PtOf<Q>>& coords, std::mt19937& g,
+                    std::size_t nrays, float half_extent, Pred&& pred) {
+    using P = PtOf<Q>;
+    P mn, mx;
+    for (std::size_t d = 0; d < Dim<Q>; ++d) { mn[d] = 1e30f; mx[d] = -1e30f; }
+    for (const auto& p : coords)
+        for (std::size_t d = 0; d < Dim<Q>; ++d) {
+            mn[d] = std::min(mn[d], p[d]);
+            mx[d] = std::max(mx[d], p[d]);
+        }
+    float diag = 0.0f;
+    for (std::size_t d = 0; d < Dim<Q>; ++d) diag += (mx[d] - mn[d]) * (mx[d] - mn[d]);
+    diag = std::sqrt(diag);
+    const float max_t = diag;
+
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (std::size_t r = 0; r < nrays; ++r) {
+        P ro, rd;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) ro[d] = mn[d] + u(g) * (mx[d] - mn[d]);
+        float l = 0.0f;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) { rd[d] = nd(g); l += rd[d] * rd[d]; }
+        l = std::sqrt(l);
+        if (l < 1e-6f) continue;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) rd[d] /= l;
+
+        float bt;
+        std::uint32_t bid;
+        const bool bhit = brute_splat_if<Dim<Q>>(coords, ro, rd, max_t, half_extent, pred, bt, bid);
+
+        auto res = q.query_splat_if_inline(ro, rd, pred, max_t, half_extent);
+        REQUIRE(res.has_value() == bhit);
+        if (!bhit) continue;
+
+        CHECK(close(res->t, bt, 1e-3f));
+        CHECK(res->payload_id < coords.size());
+        CHECK(pred(res->payload_id, ro, rd));
+        if (res->payload_id < coords.size()) {
+            float entry;
+            CHECK(splat_entry(coords[res->payload_id], ro, rd, half_extent, entry));
+            CHECK(close(entry, res->t, 1e-3f));
+            CHECK(entry <= max_t);
+        }
+    }
+}
+
 template <class Q, class Pred>
 void check_ray_if(const Q& q, const std::vector<PtOf<Q>>& coords, std::mt19937& g,
                   std::size_t nrays, float radius, Pred&& pred) {
@@ -393,6 +550,77 @@ void run_ray(const std::vector<PtOf<View>>& coords, std::mt19937& g, std::size_t
     auto b = build_pair<Tree, View>(coords);
     REQUIRE(b.has_value());
     check_ray(b->view, coords, g, nrays, radius);
+}
+
+template <class Tree, class View>
+void run_splat(const std::vector<PtOf<View>>& coords, std::mt19937& g, std::size_t nrays,
+               float half_extent) {
+    auto b = build_pair<Tree, View>(coords);
+    REQUIRE(b.has_value());
+    check_splat(b->view, coords, g, nrays, half_extent);
+}
+
+template <class Tree, class View, class Pred>
+void run_splat_if(const std::vector<PtOf<View>>& coords, std::mt19937& g, std::size_t nrays,
+                  float half_extent, Pred&& pred) {
+    auto b = build_pair<Tree, View>(coords);
+    REQUIRE(b.has_value());
+    check_splat_if(b->view, coords, g, nrays, half_extent, pred);
+
+    // Also instantiate the owning container's forwarding wrappers.
+    REQUIRE(!coords.empty());
+    auto ro = coords.front();
+    typename View::point_t rd{};
+    rd[0] = 1;
+    auto plain = b->tree.query_splat_if(ro, rd, pred, 1e30f, half_extent);
+    auto inl = b->tree.query_splat_if_inline(ro, rd, pred, 1e30f, half_extent);
+    CHECK(plain.has_value() == inl.has_value());
+    if (plain && inl) CHECK(close(plain->t, inl->t, 0.0f));
+}
+
+/// Splat differential test with exactly axis-aligned (zero-component) and
+/// mixed directions: these hit the rd[d] == 0 branch of the leaf scan, which
+/// random normalised directions never exercise.
+template <class Tree, class View>
+void run_splat_axes(const std::vector<PtOf<View>>& coords) {
+    static_assert(std::tuple_size_v<PtOf<View>> == 3,
+                  "run_splat_axes uses a fixed 3D direction set");
+    auto b = build_pair<Tree, View>(coords);
+    REQUIRE(b.has_value());
+    using P = PtOf<View>;
+    constexpr float s2 = 0.70710678f;
+    constexpr float s3 = 0.57735027f;
+    const std::array<P, 14> dirs = {{
+        P{1, 0, 0},   P{-1, 0, 0},  P{0, 1, 0},   P{0, -1, 0},
+        P{0, 0, 1},   P{0, 0, -1},  P{s2, s2, 0}, P{s2, 0, -s2},
+        P{0, s2, -s2}, P{-s2, s2, 0}, P{s3, s3, s3}, P{-s3, s3, s3},
+        P{s3, -s3, s3}, P{s3, s3, -s3},
+    }};
+    const float max_t = 1e30f;
+    const std::size_t step = std::max<std::size_t>(1, coords.size() / 16);
+    for (std::size_t o = 0; o < coords.size(); o += step) {
+        for (int variant = 0; variant < 2; ++variant) {
+            P ro = coords[o];
+            if (variant) ro[0] += 37.0f;  // off-cloud origin
+            for (const auto& rd : dirs) {
+                for (float e : {0.0f, 5.0f, 20.0f}) {
+                    float bt;
+                    std::uint32_t bid;
+                    const bool bh = brute_splat<3>(coords, ro, rd, max_t, e, bt, bid);
+                    auto res = b->view.query_splat_inline(ro, rd, max_t, e);
+                    REQUIRE(res.has_value() == bh);
+                    if (!bh) continue;
+                    CHECK(close(res->t, bt, 1e-3f));
+                    CHECK(res->payload_id < coords.size());
+                    if (res->payload_id < coords.size()) {
+                        float entry;
+                        CHECK(splat_entry(coords[res->payload_id], ro, rd, e, entry));
+                        CHECK(close(entry, res->t, 1e-3f));
+                    }
+                }
+            }
+        }
+    }
 }
 
 template <class Tree, class View, class Pred>

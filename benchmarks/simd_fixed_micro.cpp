@@ -21,6 +21,7 @@ static const char* isa_label() {
     constexpr std::size_t native = kd3::simd_native_width();
     if constexpr (native == 16) return bench_vector_width == 8 ? "avx512/vw8" : "avx512";
     else if constexpr (native == 8) return "avx2";
+    else if constexpr (native == 4) return "neon";
     else return "scalar";
 }
 

@@ -38,6 +38,19 @@ struct GlslConfigDyn {
         cfg_t::has_payload_t has_payload = cfg.has_payload;
         size_t max_stack_depth = cfg.max_stack_depth;
         size_t simd_parallelism = cfg.simd_parallelism;
+
+        // Generation-side knobs: they describe how the *host* laid the tree out.
+        // 0 = derive from simd_parallelism (legacy behaviour).
+        uint32_t bucket_align_words = 0;
+
+        // Emit split_dims reads as two uint32 words. Lets a target without
+        // 64-bit integers (e.g. GLES compute) consume a uint64-packed tree
+        // without changing the tree format.
+        bool split_dims_as_u32_pairs = false;
+
+        // Epsilon compared against squared distances by the exact ray rule when
+        // the ray has no radius. Mirrors Limits::EPS (1e-5 for float).
+        float ray_eps = 1e-5f;
 };
 
 struct GlslConfig {
@@ -47,6 +60,8 @@ struct GlslConfig {
     uint32_t binding_boxes = 3;
     uint32_t max_k = 8;
     uint32_t max_stack_depth =48*2;
+    uint32_t bucket_align_words = 0;
+    bool split_dims_as_u32_pairs = false;
 };
 
 inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
@@ -64,6 +79,7 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
     size_t align_bytes = std::min<size_t>(64, glsl_cfg.simd_parallelism * 8);
     size_t align_words = align_bytes / 4;
     if (align_words == 0) align_words = 1;
+    if (glsl_cfg.bucket_align_words) align_words = glsl_cfg.bucket_align_words;
     
     size_t coords_words = glsl_cfg.D * glsl_cfg.leaf_size;
     size_t ids_words = glsl_cfg.has_payload!=cfg_t::has_payload_t::NONE ? glsl_cfg.leaf_size : 0;
@@ -90,7 +106,8 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
     }
 
     oss << "layout(std430, binding = " << glsl_cfg.binding_vals << ") readonly buffer " << P_Title << "SplitVals { float " << P << "_split_vals[]; };\n";
-    oss << "layout(std430, binding = " << glsl_cfg.binding_dims << ") readonly buffer " << P_Title << "SplitDims { uint64_t " << P << "_split_dims[]; };\n";
+    oss << "layout(std430, binding = " << glsl_cfg.binding_dims << ") readonly buffer " << P_Title
+        << "SplitDims { " << (glsl_cfg.split_dims_as_u32_pairs ? "uint" : "uint64_t") << " " << P << "_split_dims[]; };\n";
     oss << "layout(std430, binding = " << glsl_cfg.binding_bks << ")  readonly buffer " << P_Title << "Buckets   { uint " << P << "_buckets[]; };\n";
     if (glsl_cfg.has_aabb) {
         oss << "layout(std430, binding = " << glsl_cfg.binding_boxes << ") readonly buffer " << P_Title << "Boxes     { float " << P << "_boxes[]; };\n";
@@ -98,9 +115,18 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
     oss << "\n";
 
     oss << "uint " << P << "_get_dim(uint i) {\n";
-    oss << "    uint idx = i / " << dims_per_word << "u;\n";
-    oss << "    uint offset = (i % " << dims_per_word << "u) * " << dim_bits << "u;\n";
-    oss << "    return uint(" << P << "_split_dims[idx] >> offset) & " << dim_mask << "u;\n";
+    if (glsl_cfg.split_dims_as_u32_pairs) {
+        oss << "    uint idx = i / " << dims_per_word << "u;\n";
+        oss << "    uint bit = (i % " << dims_per_word << "u) * " << dim_bits << "u;\n";
+        oss << "    uint lo = " << P << "_split_dims[idx * 2u];\n";
+        oss << "    uint hi = " << P << "_split_dims[idx * 2u + 1u];\n";
+        oss << "    uint w = bit < 32u ? lo : hi;\n";
+        oss << "    return (w >> (bit & 31u)) & " << dim_mask << "u;\n";
+    } else {
+        oss << "    uint idx = i / " << dims_per_word << "u;\n";
+        oss << "    uint offset = (i % " << dims_per_word << "u) * " << dim_bits << "u;\n";
+        oss << "    return uint(" << P << "_split_dims[idx] >> offset) & " << dim_mask << "u;\n";
+    }
     oss << "}\n\n";
 
     const size_t box_stride_words = 2 * glsl_cfg.D;
@@ -150,23 +176,41 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
     };
     if (glsl_cfg.has_aabb) emit_box_helpers();
 
-    auto gen_ray_logic = [&](bool with_index) {
-        if (with_index) {
-            oss << "bool " << P << "_query_ray(" << vec_type << " ro, " << vec_type << " rd, float max_t, float epsilon, " << vec_type << " root_bmin, " << vec_type << " root_bmax, out " << P_Title << "RayHit result) {\n";
-        } else {
-            oss << "bool " << P << "_query_ray_distance(" << vec_type << " ro, " << vec_type << " rd, float max_t, float epsilon, " << vec_type << " root_bmin, " << vec_type << " root_bmax, out float out_t) {\n";
-        }
+    // Emitted ray family.
+    //
+    //   splat=false -> exact point-to-ray rule, mirroring query.hpp's
+    //                  ray_impl_if<...,Splat=false> (t = closest approach).
+    //   splat=true  -> voxel/splat rule, mirroring query_splat (each point is
+    //                  an axis-aligned box; t = box entry parameter).
+    //
+    // Both share the traversal; only the leaf test and the function name differ.
+    auto gen_ray_logic = [&](bool with_index, bool splat) {
+        const std::string thick = splat ? "half_extent" : "radius";
+        const std::string fname = splat
+            ? (P + "_query_splat")
+            : (P + (with_index ? "_query_ray" : "_query_ray_distance"));
+        oss << "bool " << fname << "(" << vec_type << " ro, " << vec_type << " rd, float max_t, float "
+            << thick << ", " << vec_type << " root_bmin, " << vec_type << " root_bmax, out ";
+        if (with_index) oss << P_Title << "RayHit result";
+        else oss << "float out_t";
+        oss << ") {\n";
 
         oss << "    uint num_buckets = uint(" << P << "_buckets.length()) / " << bucket_words << "u;\n";
         oss << "    if (num_buckets == 0u) return false;\n\n";
-        
+
         oss << "    " << vec_type << " inv_rd = 1.0 / mix(rd, " << vec_type << "(1e-8), equal(rd, " << vec_type << "(0.0)));\n";
-        oss << "    " << vec_type << " abs_inv_rd = abs(inv_rd);\n";
-        oss << "    " << vec_type << " voxel_extent = epsilon * abs_inv_rd;\n\n";
-        
-        oss << "    " << vec_type << " t1_aabb = (root_bmin - ro) * inv_rd;\n";
-        oss << "    " << vec_type << " t2_aabb = (root_bmax - ro) * inv_rd;\n";
-        
+        if (splat) {
+            oss << "    " << vec_type << " voxel_extent = " << thick << " * abs(inv_rd);\n\n";
+        } else {
+            oss << "    float rd_len_sq = dot(rd, rd);\n";
+            oss << "    float inv_rd_len_sq = rd_len_sq > 0.0 ? 1.0 / rd_len_sq : 0.0;\n";
+            oss << "    float radius_sq = " << thick << " * " << thick << ";\n";
+            oss << "    float eps = radius_sq > 0.0 ? 0.0 : " << glsl_cfg.ray_eps << ";\n\n";
+        }
+
+        oss << "    " << vec_type << " t1_aabb = (root_bmin - " << thick << " - ro) * inv_rd;\n";
+        oss << "    " << vec_type << " t2_aabb = (root_bmax + " << thick << " - ro) * inv_rd;\n";
+
         oss << "    " << vec_type << " min_aabb = min(t1_aabb, t2_aabb);\n";
         oss << "    " << vec_type << " max_aabb = max(t1_aabb, t2_aabb);\n";
         if (glsl_cfg.D == 2) {
@@ -179,47 +223,48 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
             oss << "    float tN = max(max(min_aabb.x, min_aabb.y), max(min_aabb.z, max(min_aabb.w, 0.0)));\n";
             oss << "    float tF = min(min(max_aabb.x, max_aabb.y), min(max_aabb.z, min(max_aabb.w, max_t)));\n";
         }
-        
+
         oss << "    if (tN > tF) return false;\n\n";
-        
+
         oss << "    uint stack_idx[" << glsl_cfg.max_stack_depth << "];\n";
         oss << "    float stack_t_min[" << glsl_cfg.max_stack_depth << "];\n";
         oss << "    float stack_t_max[" << glsl_cfg.max_stack_depth << "];\n";
         oss << "    uint stack_sz = 0u;\n\n";
-        
+
         oss << "    stack_idx[0] = 0u; stack_t_min[0] = tN; stack_t_max[0] = tF; stack_sz++;\n\n";
-        
+
         oss << "    float best_t = max_t;\n";
         if (with_index) {
             oss << "    uint best_id = 0xFFFFFFFFu;\n";
         }
         oss << "    uint LEAF_THRESHOLD = num_buckets - 1u;\n\n";
-        
+
         oss << "    while (stack_sz > 0u) {\n";
         oss << "        stack_sz--;\n";
         oss << "        uint curr = stack_idx[stack_sz];\n";
         oss << "        float t_min = stack_t_min[stack_sz];\n";
         oss << "        float node_t_max = stack_t_max[stack_sz];\n\n";
-        
+
         oss << "        if (t_min >= best_t) continue;\n\n";
-        
+
         oss << "        if (curr >= LEAF_THRESHOLD) {\n";
         oss << "            uint base = (curr - LEAF_THRESHOLD) * " << bucket_words << "u;\n";
         if (with_index) {
             oss << "            uint id_base = base + " << coords_words << "u;\n";
         }
-        
+
+        if (splat) {
         oss << "            for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) {\n";
         oss << "                " << vec_type << " b = " << vec_type << "(\n";
         for (size_t d = 0; d < glsl_cfg.D; ++d) {
             oss << "                    uintBitsToFloat(" << P << "_buckets[base + " << d * glsl_cfg.leaf_size << "u + i])" << (d + 1 == glsl_cfg.D ? "" : ",") << "\n";
         }
         oss << "                );\n";
-        
+
         oss << "                " << vec_type << " C1 = (b - ro) * inv_rd;\n";
         oss << "                " << vec_type << " t1 = C1 - voxel_extent;\n";
         oss << "                " << vec_type << " t2 = C1 + voxel_extent;\n";
-        
+
         if (glsl_cfg.D == 2) {
             oss << "                float tn = max(max(t1.x, t1.y), 0.0);\n";
             oss << "                float tf = min(min(t2.x, t2.y), best_t);\n";
@@ -230,21 +275,51 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
             oss << "                float tn = max(max(t1.x, t1.y), max(t1.z, max(t1.w, 0.0)));\n";
             oss << "                float tf = min(min(t2.x, t2.y), min(t2.z, min(t2.w, best_t)));\n";
         }
-        
+
         oss << "                if (tn <= tf && tn < best_t) {\n";
         oss << "                    best_t = tn;\n";
         if (with_index) oss << "                    best_id = " << P << "_buckets[id_base + i];\n";
         oss << "                }\n";
         oss << "            }\n";
+        } else {
+        const char* comps = "xyzw";
+        const size_t N = glsl_cfg.leaf_size;
+        // Two-phase leaf scan: parameters for every point first, then the
+        // squared distance to the closest point on the ray. Same shape as the
+        // vectorised branch of ray_impl_if, so it vectorises on the GPU too.
+        oss << "            float ts[" << N << "];\n";
+        oss << "            for (uint i = 0u; i < " << N << "u; ++i) ts[i] = 0.0;\n";
+        for (size_t d = 0; d < glsl_cfg.D; ++d) {
+            oss << "            for (uint i = 0u; i < " << N << "u; ++i)\n";
+            oss << "                ts[i] += (uintBitsToFloat(" << P << "_buckets[base + " << d * N
+                << "u + i]) - ro." << comps[d] << ") * rd." << comps[d] << ";\n";
+        }
+        oss << "            for (uint i = 0u; i < " << N << "u; ++i) ts[i] *= inv_rd_len_sq;\n";
+        oss << "            float ds[" << N << "];\n";
+        oss << "            for (uint i = 0u; i < " << N << "u; ++i) ds[i] = 0.0;\n";
+        for (size_t d = 0; d < glsl_cfg.D; ++d) {
+            oss << "            for (uint i = 0u; i < " << N << "u; ++i) {\n";
+            oss << "                float diff = uintBitsToFloat(" << P << "_buckets[base + " << d * N
+                << "u + i]) - (ro." << comps[d] << " + ts[i] * rd." << comps[d] << ");\n";
+            oss << "                ds[i] += diff * diff;\n";
+            oss << "            }\n";
+        }
+        oss << "            for (uint i = 0u; i < " << N << "u; ++i) {\n";
+        oss << "                if (ts[i] >= 0.0 && ts[i] < best_t && ds[i] <= radius_sq + eps) {\n";
+        oss << "                    best_t = ts[i];\n";
+        if (with_index) oss << "                    best_id = " << P << "_buckets[id_base + i];\n";
+        oss << "                }\n";
+        oss << "            }\n";
+        }
         oss << "            continue;\n";
         oss << "        }\n\n";
-        
+
         if (glsl_cfg.has_aabb) {
         oss << "        uint left_child = 2u * curr + 1u;\n";
         oss << "        uint right_child = 2u * curr + 2u;\n\n";
         oss << "        float l_enter, l_exit, r_enter, r_exit;\n";
-        oss << "        bool hl = " << P << "_node_slab(left_child, ro, rd, epsilon, t_min, node_t_max, l_enter, l_exit);\n";
-        oss << "        bool hr = " << P << "_node_slab(right_child, ro, rd, epsilon, t_min, node_t_max, r_enter, r_exit);\n";
+        oss << "        bool hl = " << P << "_node_slab(left_child, ro, rd, " << thick << ", t_min, node_t_max, l_enter, l_exit);\n";
+        oss << "        bool hr = " << P << "_node_slab(right_child, ro, rd, " << thick << ", t_min, node_t_max, r_enter, r_exit);\n";
         oss << "        bool vl = hl && l_enter < best_t;\n";
         oss << "        bool vr = hr && r_enter < best_t;\n\n";
         oss << "        if (vl && vr) {\n";
@@ -265,26 +340,26 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
         } else {
         oss << "        uint dim = " << P << "_get_dim(curr);\n";
         oss << "        float split = " << P << "_split_vals[curr];\n";
-        
+
         oss << "        float ro_dim = ro[dim];\n";
         oss << "        float rd_dim = rd[dim];\n";
         oss << "        float inv_rd_dim = inv_rd[dim];\n\n";
-        
+
         oss << "        uint left_child = 2u * curr + 1u;\n";
         oss << "        uint right_child = 2u * curr + 2u;\n\n";
-        
+
         oss << "        uint first = (rd_dim >= 0.0) ? left_child : right_child;\n";
         oss << "        uint second = (rd_dim >= 0.0) ? right_child : left_child;\n\n";
-        
+
         oss << "        float t_split = (split - ro_dim) * inv_rd_dim;\n";
-        oss << "        float t_margin = epsilon * abs(inv_rd_dim);\n\n";
-        
+        oss << "        float t_margin = " << thick << " * abs(inv_rd_dim);\n\n";
+
         oss << "        float t_enter_second = t_split - t_margin;\n";
         oss << "        float t_leave_first  = t_split + t_margin;\n\n";
-        
+
         oss << "        bool visit_first  = t_min <= t_leave_first;\n";
         oss << "        bool visit_second = node_t_max >= t_enter_second;\n\n";
-        
+
         oss << "        if (visit_first && visit_second) {\n";
         oss << "            stack_idx[stack_sz] = second; stack_t_min[stack_sz] = max(t_min, t_enter_second); stack_t_max[stack_sz] = node_t_max; stack_sz++;\n";
         oss << "            stack_idx[stack_sz] = first;  stack_t_min[stack_sz] = t_min; stack_t_max[stack_sz] = min(node_t_max, t_leave_first); stack_sz++;\n";
@@ -296,7 +371,7 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
         oss << "        }\n";
         }
         oss << "    }\n\n";
-        
+
         if (with_index) {
             oss << "    if (best_id != 0xFFFFFFFFu) {\n";
             oss << "        result.t = best_t;\n";
@@ -315,9 +390,10 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
     };
 
     if (glsl_cfg.has_payload!=cfg_t::has_payload_t::NONE) {
-        gen_ray_logic(true);
+        gen_ray_logic(true, false);   // exact query_ray
+        gen_ray_logic(true, true);    // voxel query_splat
     }
-    gen_ray_logic(false);
+    gen_ray_logic(false, false);      // exact query_ray_distance
 
     auto gen_knn_logic = [&](bool with_index, bool multi) {
         if (with_index) {
@@ -365,33 +441,56 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
             oss << "            uint id_base = base + " << coords_words << "u;\n";
         }
         
-        oss << "            for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) {\n";
-        oss << "                " << vec_type << " b = " << vec_type << "(\n";
-        for (size_t d = 0; d < glsl_cfg.D; ++d) {
-            oss << "                    uintBitsToFloat(" << P << "_buckets[base + " << d * glsl_cfg.leaf_size << "u + i])" << (d + 1 == glsl_cfg.D ? "" : ",") << "\n";
-        }
-        oss << "                );\n";
-        oss << "                " << vec_type << " diff = target - b;\n";
-        oss << "                float dist_sq = dot(diff, diff);\n";
-
         if (multi) {
-            oss << "                if (count < k || dist_sq < out_results[k - 1u].dist_sq) {\n";
-            oss << "                    uint pos = count;\n";
-            oss << "                    if (pos == k) pos = k - 1u;\n";
-            oss << "                    else count++;\n";
-            oss << "                    while (pos > 0u && out_results[pos - 1u].dist_sq > dist_sq) {\n";
-            oss << "                        out_results[pos] = out_results[pos - 1u];\n";
-            oss << "                        pos--;\n";
+            // Two-phase: compute the whole leaf's distances first (vectorisable),
+            // then run the bounded insertion. Mirrors the C++ k-NN leaf scan.
+            oss << "            float dists[" << glsl_cfg.leaf_size << "];\n";
+            oss << "            for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) dists[i] = 0.0;\n";
+            oss << "            for (uint d = 0u; d < " << glsl_cfg.D << "u; ++d)\n";
+            oss << "                for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) {\n";
+            oss << "                    float df = target[d] - uintBitsToFloat(" << P << "_buckets[base + d * " << glsl_cfg.leaf_size << "u + i]);\n";
+            oss << "                    dists[i] += df * df;\n";
+            oss << "                }\n";
+            oss << "            float leaf_min = 1e38;\n";
+            oss << "            for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) leaf_min = min(leaf_min, dists[i]);\n";
+            oss << "            float leaf_bound = count < k ? 1e38 : out_results[k - 1u].dist_sq;\n";
+            oss << "            if (leaf_min < leaf_bound) {\n";
+            oss << "                for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) {\n";
+            oss << "                    float dist_sq = dists[i];\n";
+            oss << "                    if (count < k || dist_sq < out_results[k - 1u].dist_sq) {\n";
+            oss << "                        uint pos = count;\n";
+            oss << "                        if (pos == k) pos = k - 1u;\n";
+            oss << "                        else count++;\n";
+            oss << "                        while (pos > 0u && out_results[pos - 1u].dist_sq > dist_sq) {\n";
+            oss << "                            out_results[pos] = out_results[pos - 1u];\n";
+            oss << "                            pos--;\n";
+            oss << "                        }\n";
+            oss << "                        out_results[pos] = " << P_Title << "KnnResult(dist_sq, " << P << "_buckets[id_base + i]);\n";
             oss << "                    }\n";
-            oss << "                    out_results[pos] = " << P_Title << "KnnResult(dist_sq, " << P << "_buckets[id_base + i]);\n";
             oss << "                }\n";
+            oss << "            }\n";
         } else {
-            oss << "                if (dist_sq < min_dist_sq) {\n";
-            oss << "                    min_dist_sq = dist_sq;\n";
-            if (with_index) oss << "                    best_id = " << P << "_buckets[id_base + i];\n";
+            // Two-phase scan: accumulate squared distances, reduce, then locate
+            // the id. A per-point running minimum creates a serial dependency
+            // chain plus a branch per point; this form measured ~1.8x faster on
+            // GPU (GLES 3.2 / GL 4.5 / Vulkan).
+            oss << "            float dists[" << glsl_cfg.leaf_size << "];\n";
+            oss << "            for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) dists[i] = 0.0;\n";
+            oss << "            for (uint d = 0u; d < " << glsl_cfg.D << "u; ++d)\n";
+            oss << "                for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) {\n";
+            oss << "                    float df = target[d] - uintBitsToFloat(" << P << "_buckets[base + d * " << glsl_cfg.leaf_size << "u + i]);\n";
+            oss << "                    dists[i] += df * df;\n";
             oss << "                }\n";
+            oss << "            float leaf_min = 1e38;\n";
+            oss << "            for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i) leaf_min = min(leaf_min, dists[i]);\n";
+            oss << "            if (leaf_min < min_dist_sq) {\n";
+            oss << "                min_dist_sq = leaf_min;\n";
+            if (with_index) {
+                oss << "                for (uint i = 0u; i < " << glsl_cfg.leaf_size << "u; ++i)\n";
+                oss << "                    if (dists[i] == leaf_min) { best_id = " << P << "_buckets[id_base + i]; break; }\n";
+            }
+            oss << "            }\n";
         }
-        oss << "            }\n";
         oss << "            continue;\n";
         oss << "        }\n\n";
 
@@ -481,6 +580,9 @@ std::string generate_glsl(const std::string& ns="kd3"){
         .has_payload = cfg.has_payload,
         .max_stack_depth=cfg.max_stack_depth,
         .simd_parallelism=cfg.simd_parallelism,
+        .bucket_align_words=glsl_cfg.bucket_align_words,
+        .split_dims_as_u32_pairs=glsl_cfg.split_dims_as_u32_pairs,
+        .ray_eps=static_cast<float>(Limits::EPS),
     });
 }
 

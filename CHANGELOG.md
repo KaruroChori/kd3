@@ -7,6 +7,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Custom arm64 neon kernels similar to those for AVX2/512. Same activation path on supported platform.
+- An arm64 real world benchmark, performed under undesirable conditions, please read the attached readme for info.
+- `sweep` now accepts `--sizes=...` and `--trials=N` to better suite execution on lesser targets
+- Alternative to expose library version information without leaking preprocessor symbols.
+
+### Changed
+
+- GLSL generation widely improved for compatibility and performance. Introduced `query_splat_*` family to match behaviour of older GPU code, and aligned `query_ray_*` with the CPU implementaiton.
+
 ## [1.6.0] - 2026-11-21
 
 ### Added

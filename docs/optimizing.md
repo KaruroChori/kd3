@@ -33,7 +33,7 @@ Also, consider the optimal leaf size for CPU is not the same as for GPU (which u
 
 > Do we have some hyper-optimized kernels?
 
-If running on CPU, we have experimental kernels for SIMD execution, covering most operations. They have been hand-rolled for AVX2 and AVX512, so no love for arm and riscv right now.  
+If running on CPU, we have experimental kernels for SIMD execution, covering most operations. They have been hand-rolled for AVX2/AVX-512 and AArch64 NEON, so no love for riscv right now.
 You can build `kd3` with `--use_custom_simd=y` to enable them; on supported systems the difference in performance is prettty impressive!
 
 We are not currently supporting GPU kernels like CUDA or SYCL, for now we only provide a baseline GLSL generator which is "good enough". This might change later on.

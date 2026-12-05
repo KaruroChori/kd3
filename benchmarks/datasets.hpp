@@ -87,13 +87,36 @@ inline LoadResult load_binary(const std::filesystem::path& p) {
     const size_t bytes = static_cast<size_t>(f.tellg());
     f.seekg(0, std::ios::beg);
 
-    if (bytes >= 16 && bytes % 16 == 0) {
+    const bool fits16 = bytes >= 16 && bytes % 16 == 0;
+    const bool fits12 = bytes != 0 && bytes % 12 == 0;
+    bool use16 = fits16;
+    if (fits16 && fits12) {
+        // Ambiguous size: a 12B file can also be divisible by 16. Prefer the
+        // 16B layout only if its payload field looks like a point index;
+        // a 12B file misread as 16B sees float bits there instead.
+        const size_t n16 = bytes / 16;
+        const size_t samples = std::min<size_t>(n16, 256);
+        size_t inside = 0;
+        for (size_t s = 0; s < samples; ++s) {
+            const size_t i = samples > 1 ? (s * (n16 - 1)) / (samples - 1) : 0;
+            std::uint32_t payload = 0;
+            f.seekg(static_cast<std::streamoff>(i * 16 + 12), std::ios::beg);
+            f.read(reinterpret_cast<char*>(&payload), sizeof(payload));
+            if (f && payload < n16) ++inside;
+        }
+        f.clear();
+        f.seekg(0, std::ios::beg);
+        if (inside == 0) use16 = false;                   // clearly 12B
+        else if (inside * 10 >= samples * 9) use16 = true; // clearly indexed 16B
+    }
+
+    if (use16) {
         PointCloud pc(bytes / 16);
         f.read(reinterpret_cast<char*>(pc.data()), static_cast<std::streamsize>(bytes));
         if (!f) return std::unexpected("short read on " + p.string());
         return subsample(std::move(pc));
     }
-    if (bytes != 0 && bytes % 12 == 0) {
+    if (fits12) {
         const size_t n = bytes / 12;
         std::vector<std::array<float, 3>> raw(n);
         f.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(bytes));

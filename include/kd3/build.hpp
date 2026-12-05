@@ -157,7 +157,7 @@ struct Builder {
             });
 
         vals[node_idx] = temp_pts[mid].coords[best_dim];
-        set_dim(node_idx, best_dim);
+        set_dim(node_idx, static_cast<uint16_t>(best_dim));
 
         if (size > cfg.thres_thread) {
             #pragma omp task shared(temp_pts, vals, dims, buckets, boxes)

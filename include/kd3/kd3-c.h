@@ -1,6 +1,7 @@
 /// @file kd3-c.h
 /// @author karurochari
-/// @brief C header for the vec3 kd-tree
+/// @brief C header for a configurable kd-tree instance
+/// Use the preprocessor defines below to configure before including.
 /// @date 2026-05-06
 /// 
 /// @copyright Copyright (c) 2026
@@ -19,6 +20,25 @@
 #define KD3$_2(ns, x) KD3$_1(ns,x)
 
 #define KD3$(x) KD3$_2(KD3_NS,x)
+
+#if defined(__cplusplus)
+#   define KD3_C_CONSTEXPR inline constexpr
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#   define KD3_C_CONSTEXPR static constexpr
+#else
+#   define KD3_C_CONSTEXPR static const
+#endif
+
+KD3_C_CONSTEXPR int KD3$(version_major) = KD3_VERSION_MAJOR;
+KD3_C_CONSTEXPR int KD3$(version_minor) = KD3_VERSION_MINOR;
+KD3_C_CONSTEXPR int KD3$(version_patch) = KD3_VERSION_PATCH;
+KD3_C_CONSTEXPR char KD3$(version_string)[] = KD3_VERSION_STRING;
+
+#undef KD3_C_CONSTEXPR
+#undef KD3_VERSION_MAJOR
+#undef KD3_VERSION_MINOR
+#undef KD3_VERSION_PATCH
+#undef KD3_VERSION_STRING
 
 #ifdef __cplusplus
 extern "C" {
@@ -121,6 +141,9 @@ typedef struct {
     int32_t            has_aabb;     /* 0 = off, 1 = on */
     uint32_t           max_stack_depth;
     uint32_t           simd_parallelism;
+    uint32_t           bucket_align_words;      /* 0 = derive from simd_parallelism */
+    int32_t            split_dims_as_u32_pairs; /* 0 = off, 1 = on */
+    float              ray_eps;                 /* exact-ray epsilon when radius is 0 */
 } KD3$(glsl_config_t);
 
 /// @brief Opaque handle to a built kd-tree
@@ -217,6 +240,29 @@ KD3$(error_t) KD3$(tree_query_ray_distance)(const KD3$(tree_t) *tree,
                                             KD3$(scalar_t) max_t,
                                             KD3$(scalar_t) radius,
                                             KD3$(distance_t) *out);
+
+/// @brief Find the nearest point whose axis-aligned box intersects the ray.
+///
+/// Each point is treated as a cube of half-size `half_extent`. Unlike
+/// kd3_tree_query_ray, the returned `t` is the box *entry* parameter, which is
+/// earlier than the closest approach. This is the primitive implemented by the
+/// GPU voxel/splat path; prefer kd3_tree_query_ray unless splat semantics are
+/// what you want.
+///
+/// @param tree        The tree handle.
+/// @param ro          Ray origin coordinates.
+/// @param rd          Ray direction coordinates.
+/// @param max_t       The maximum traversal distance along the ray.
+/// @param half_extent Half-size of the box around each point, in world units.
+/// @param out         Pointer to a result struct that will be filled with the best match.
+///
+/// @return kd3_error_t
+KD3$(error_t) KD3$(tree_query_splat)(const KD3$(tree_t) *tree,
+                                     const KD3$(scalar_t) ro[KD3_DIMENSIONS],
+                                     const KD3$(scalar_t) rd[KD3_DIMENSIONS],
+                                     KD3$(scalar_t) max_t,
+                                     KD3$(scalar_t) half_extent,
+                                     KD3$(ray_hit_t) *out);
 
 /// @brief Return a default glsl_config_t populated from the
 /// compile-time KD3_* macros (D, leaf_size, has_payload, etc.).
@@ -347,6 +393,27 @@ KD3$(error_t) KD3$(tree_query_ray_distance)(const KD3$(tree_t) *tree,
     return KD3$(Ok);
 }
 
+KD3$(error_t) KD3$(tree_query_splat)(const KD3$(tree_t) *tree,
+                                     const KD3$(scalar_t) ro[KD3_DIMENSIONS],
+                                     const KD3$(scalar_t) rd[KD3_DIMENSIONS],
+                                     KD3$(scalar_t) max_t,
+                                     KD3$(scalar_t) half_extent,
+                                     KD3$(ray_hit_t) *out)
+{
+    if (!tree || !out) return KD3$(EmptyInput);
+
+    const auto *handle = reinterpret_cast<const TreeHandle*>(tree);
+    Tree::point_t p_ro, p_rd;
+    for(size_t i=0; i<KD3_DIMENSIONS; ++i) { p_ro[i] = ro[i]; p_rd[i] = rd[i]; }
+
+    auto opt = handle->tree->query_splat(p_ro, p_rd, max_t, half_extent);
+    if (!opt) return (KD3$(error_t))opt.error();
+
+    out->t = opt->t;
+    out->payload_id = opt->payload_id;
+    return KD3$(Ok);
+}
+
 KD3$(error_t) KD3$(tree_query_1nn)(const KD3$(tree_t) *tree,
                                    const KD3$(scalar_t) target[KD3_DIMENSIONS],
                                    KD3$(knn_result_t) *out)
@@ -420,6 +487,9 @@ KD3$(glsl_config_t) KD3$(glsl_default_config)(void) {
     cfg.has_aabb         = KD3_HAS_AABB != 0 ? 1 : 0;
     cfg.max_stack_depth  = KD3_MAX_STACK_DEPTH;
     cfg.simd_parallelism = kd3::cfg_t::simd_parallelism;
+    cfg.bucket_align_words      = 0;
+    cfg.split_dims_as_u32_pairs = 0;
+    cfg.ray_eps                 = static_cast<float>(kd3::limits<KD3_BASE_TYPE, KD3_DIMENSIONS>::EPS);
     return cfg;
 }
 
@@ -439,6 +509,9 @@ char *KD3$(glsl_generate_string)(const KD3$(glsl_config_t) *config) {
     dyn.has_aabb         = config->has_aabb != 0;
     dyn.max_stack_depth  = config->max_stack_depth;
     dyn.simd_parallelism = config->simd_parallelism;
+    dyn.bucket_align_words      = config->bucket_align_words;
+    dyn.split_dims_as_u32_pairs = config->split_dims_as_u32_pairs != 0;
+    dyn.ray_eps                 = config->ray_eps;
 
     std::string result = kd3::generate_glsl_dyn(dyn);
     char *buf = static_cast<char*>(std::malloc(result.size() + 1));
@@ -463,6 +536,7 @@ void KD3$(free_string)(char *str) {
 #undef KD3_SIMD_PARALLELISM
 #undef KD3_BASE_TYPE
 #undef KD3_DISTANCE_TYPE
+#undef KD3_PAYLOAD_TYPE
 #undef KD3_LEAF_SIZE
 #undef KD3_HAS_PAYLOAD
 #undef KD3_HAS_AABB

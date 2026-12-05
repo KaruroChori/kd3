@@ -1,6 +1,7 @@
 /// @brief Dataset-driven comparative benchmarking of kd3 configurations against
 ///        structured synthetic distributions and real-world point clouds
 ///        (see tools/fetch-datasets.lua).
+///        Queries use the scalar KdTree path; KdTreeViewSIMD is not used here.
 ///
 /// Two test kinds run over every cloud, each spanning the configuration matrix
 /// where the node type is semantically valid:

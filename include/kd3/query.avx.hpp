@@ -635,6 +635,39 @@ public:
         return query_ray_if_inline(ro, rd, detail::accept_all, max_t, radius);
     }
 
+    /// @brief Nearest point whose axis-aligned box of half-size `half_extent` is hit.
+    ///
+    /// Distinct from query_ray: the point is a cube and the returned `t` is the
+    /// box entry parameter. Uses the scalar traversal (the per-axis min/max
+    /// chain does not vectorise) over the same storage.
+    std::expected<RayHit, error_t> query_splat(const point_t ro, const point_t rd,
+                                               scalar_t max_t = Limits::INF,
+                                               scalar_t half_extent = scalar_t{}) const noexcept {
+        return query_splat_inline(ro, rd, max_t, half_extent);
+    }
+
+    KD3_INLINE std::expected<RayHit, error_t> query_splat_inline(
+        const point_t ro, const point_t rd, scalar_t max_t = Limits::INF,
+        scalar_t half_extent = scalar_t{}) const noexcept {
+        return as_scalar().query_splat_inline(ro, rd, max_t, half_extent);
+    }
+
+    /// @brief Filtered splat query. The predicate is a hard filter on payload ids.
+    template <class Accept>
+    std::expected<RayHit, error_t> query_splat_if(const point_t ro, const point_t rd, Accept&& accept,
+                                                  scalar_t max_t = Limits::INF,
+                                                  scalar_t half_extent = scalar_t{}) const noexcept {
+        return as_scalar().query_splat_if(ro, rd, accept, max_t, half_extent);
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_splat_if_inline(const point_t ro, const point_t rd,
+                                                                    Accept&& accept,
+                                                                    scalar_t max_t = Limits::INF,
+                                                                    scalar_t half_extent = scalar_t{}) const noexcept {
+        return as_scalar().query_splat_if_inline(ro, rd, accept, max_t, half_extent);
+    }
+
     /// @brief Filtered ray query. The predicate is a hard filter on payload ids.
     template <class Accept>
     std::expected<RayHit, error_t> query_ray_if(const point_t ro, const point_t rd, Accept&& accept,

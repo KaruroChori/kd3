@@ -1,0 +1,15 @@
+machine,layout,leaf,radius,op,scalar_ms,simd_ms,speedup,bad
+rgds-rk3566-gcc-native,plain,8,0,ray0,145.646,140.341,1.038,0
+rgds-rk3566-gcc-native,plain,8,1,ray5,68.477,67.971,1.007,0
+rgds-rk3566-gcc-native,plain,32,0,ray0,209.712,171.789,1.221,0
+rgds-rk3566-gcc-native,plain,32,1,ray5,97.927,81.695,1.199,0
+rgds-rk3566-gcc-native,plain,64,0,ray0,374.154,197.329,1.896,0
+rgds-rk3566-gcc-native,plain,64,1,ray5,170.427,90.386,1.886,0
+rgds-rk3566-gcc-native,plain,128,0,ray0,523.368,251.046,2.085,0
+rgds-rk3566-gcc-native,plain,128,1,ray5,230.737,113.442,2.034,0
+rgds-rk3566-gcc-native,aabb,32,0,ray0,156.573,148.309,1.056,0
+rgds-rk3566-gcc-native,aabb,32,1,ray5,87.193,81.937,1.064,0
+rgds-rk3566-gcc-native,aabb,64,0,ray0,212.997,142.348,1.496,0
+rgds-rk3566-gcc-native,aabb,64,1,ray5,116.776,79.243,1.474,0
+rgds-rk3566-gcc-native,aabb,128,0,ray0,293.877,157.973,1.860,0
+rgds-rk3566-gcc-native,aabb,128,1,ray5,158.416,87.390,1.813,0

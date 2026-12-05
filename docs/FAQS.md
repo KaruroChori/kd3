@@ -29,5 +29,7 @@ Every batch measures build time and k-NN throughput under two query patterns, va
 Four configurations are compared per cloud, spanning {full-query, fast-query} x {basic split, bboxes}.  
 Rows stream into `kd3_datasets_report.csv` and a Plotly comparison graph (`kd3_comparative_report.html`) is written next to the built binaries.
 
+The comparative benchmark and the `sweep` target both use the scalar `KdTree` query path. The custom SIMD `KdTreeViewSIMD` is not part of those reports; it is exercised by `simd-float-micro`, `simd-fixed-micro`, `ray-micro`, and `leafscenes`.
+
 You can check those I got on one of my workstations [here](../assets/results/5950X).
 

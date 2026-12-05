@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
-#include <vector>
 
 int main(int argc, char** argv) {
     if (argc < 2) {

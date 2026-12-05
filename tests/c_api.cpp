@@ -81,6 +81,33 @@ static bool brute_ray(const std::vector<CPt>& pts, const float ro[3], const floa
     return hit;
 }
 
+static bool brute_splat(const std::vector<CPt>& pts, const float ro[3], const float rd[3],
+                        float max_t, float half_extent, float& out_t) {
+    float best = max_t;
+    bool hit = false;
+    for (const auto& p : pts) {
+        float tn = 0.0f, tf = best;
+        bool alive = true;
+        for (int d = 0; d < 3 && alive; ++d) {
+            const float delta = p.coords[d] - ro[d];
+            if (rd[d] == 0.0f) {
+                if (delta > half_extent || delta < -half_extent) alive = false;
+            } else {
+                const float inv = 1.0f / rd[d];
+                const float ext = half_extent * std::fabs(inv);
+                tn = std::max(tn, delta * inv - ext);
+                tf = std::min(tf, delta * inv + ext);
+                if (tn > tf) alive = false;
+            }
+        }
+        if (!alive || tn >= best) continue;
+        best = tn;
+        hit = true;
+    }
+    out_t = best;
+    return hit;
+}
+
 }  // namespace
 
 TEST_CASE("C API: error handling and lifecycle") {
@@ -193,6 +220,42 @@ TEST_CASE("C API: ray queries match brute force") {
     kd3_tree_destroy(t);
 }
 
+TEST_CASE("C API: splat query matches brute force") {
+    std::mt19937 g(17);
+    std::uniform_real_distribution<float> d(-1000.0f, 1000.0f);
+
+    std::vector<CPt> orig = make_points(g, 2000);
+    std::vector<CPt> pts = orig;
+    kd3_error_t e;
+    auto* t = kd3_tree_create(pts.data(), pts.size(), &e);
+    REQUIRE(t != nullptr);
+
+    for (float half_extent : {0.0f, 20.0f, 80.0f}) {
+        for (int q = 0; q < 300; ++q) {
+            float ro[3] = {d(g), d(g), d(g)};
+            float rd[3];
+            float l = 0.0f;
+            for (float& x : rd) { x = d(g); l += x * x; }
+            l = std::sqrt(l);
+            for (float& x : rd) x /= l;
+            const float max_t = 4000.0f;
+
+            float bt;
+            const bool bhit = brute_splat(orig, ro, rd, max_t, half_extent, bt);
+
+            kd3_ray_hit_t hit;
+            const bool ghit =
+                kd3_tree_query_splat(t, ro, rd, max_t, half_extent, &hit) == kd3_Ok;
+            REQUIRE(ghit == bhit);
+            if (bhit) {
+                CHECK(std::fabs(hit.t - bt) <= 1e-3f * std::max(1.0f, bt));
+                CHECK(hit.payload_id < orig.size());
+            }
+        }
+    }
+    kd3_tree_destroy(t);
+}
+
 TEST_CASE("C API: GLSL generation smoke") {
     kd3_glsl_config_t gc = kd3_glsl_default_config();
     CHECK(gc.D == 3);
@@ -200,7 +263,14 @@ TEST_CASE("C API: GLSL generation smoke") {
     CHECK(gc.has_aabb == 1);
     char* s = kd3_glsl_generate_string(&gc);
     REQUIRE(s != nullptr);
-    CHECK(std::string(s).find("kd3_query_1nn") != std::string::npos);
+    const std::string code(s);
+    CHECK(code.find("kd3_query_1nn") != std::string::npos);
+    // Both ray rules are emitted: query_ray is the exact rule (radius_sq /
+    // closest approach), query_splat the voxel rule (half_extent / box entry).
+    CHECK(code.find("bool kd3_query_ray(") != std::string::npos);
+    CHECK(code.find("bool kd3_query_splat(") != std::string::npos);
+    CHECK(code.find("radius_sq") != std::string::npos);
+    CHECK(code.find("half_extent") != std::string::npos);
     kd3_free_string(s);
 }
 
@@ -213,5 +283,27 @@ TEST_CASE("C API: GLSL config exposes AABB controls") {
     const std::string code(s);
     CHECK(code.find("binding = 7") != std::string::npos);
     CHECK(code.find("_boxes") != std::string::npos);
+    kd3_free_string(s);
+}
+
+TEST_CASE("C API: GLSL config exposes layout and ray knobs") {
+    kd3_glsl_config_t gc = kd3_glsl_default_config();
+    gc.split_dims_as_u32_pairs = 1;
+    gc.ray_eps = 0.25f;
+    gc.bucket_align_words = 24;
+
+    const size_t payload_words = gc.D * gc.leaf_size
+        + (gc.has_payload != 0 ? gc.leaf_size : 0);
+    const size_t bucket_words =
+        ((payload_words + gc.bucket_align_words - 1) / gc.bucket_align_words)
+        * gc.bucket_align_words;
+
+    char* s = kd3_glsl_generate_string(&gc);
+    REQUIRE(s != nullptr);
+    const std::string code(s);
+    CHECK(code.find("uint kd3_split_dims[]") != std::string::npos);
+    CHECK(code.find("uint64_t kd3_split_dims[]") == std::string::npos);
+    CHECK(code.find("0.25") != std::string::npos);
+    CHECK(code.find("/ " + std::to_string(bucket_words) + "u") != std::string::npos);
     kd3_free_string(s);
 }
