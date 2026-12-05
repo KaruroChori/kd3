@@ -813,6 +813,27 @@ int main(int argc, char** argv) {
             }
         }
         std::sort(files.begin(), files.end());
+
+        // `laz2bin` writes a render preview next to its source. Do not benchmark
+        // the same cloud twice when the LAS/LAZ it was derived from is present.
+        std::vector<std::filesystem::path> benchmark_files;
+        for (const auto& path : files) {
+            if (path.extension().string() == ".bin") {
+                const auto stem = path.stem();
+                const bool has_lidar_source =
+                    std::any_of(files.begin(), files.end(), [&](const auto& candidate) {
+                        const auto ext = candidate.extension().string();
+                        return (ext == ".laz" || ext == ".las") && candidate.stem() == stem;
+                    });
+                if (has_lidar_source) {
+                    std::cout << "[skip] " << path.filename().string()
+                              << " (derived from a LAS/LAZ source)\n";
+                    continue;
+                }
+            }
+            benchmark_files.push_back(path);
+        }
+        files.swap(benchmark_files);
     }
 
     constexpr size_t N_POINTS = 1'000'000;

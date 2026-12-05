@@ -190,8 +190,22 @@ TEST_CASE("C API: ray queries match brute force") {
 TEST_CASE("C API: GLSL generation smoke") {
     kd3_glsl_config_t gc = kd3_glsl_default_config();
     CHECK(gc.D == 3);
+    CHECK(gc.binding_boxes == 3);
+    CHECK(gc.has_aabb == 0);
     char* s = kd3_glsl_generate_string(&gc);
     REQUIRE(s != nullptr);
     CHECK(std::string(s).find("kd3_query_1nn") != std::string::npos);
+    kd3_free_string(s);
+}
+
+TEST_CASE("C API: GLSL config exposes AABB controls") {
+    kd3_glsl_config_t gc = kd3_glsl_default_config();
+    gc.has_aabb = 1;
+    gc.binding_boxes = 7;
+    char* s = kd3_glsl_generate_string(&gc);
+    REQUIRE(s != nullptr);
+    const std::string code(s);
+    CHECK(code.find("binding = 7") != std::string::npos);
+    CHECK(code.find("_boxes") != std::string::npos);
     kd3_free_string(s);
 }

@@ -5,7 +5,7 @@ It is not the most complete nor the most flexible library out there, but it is w
 ## Features
 
 - **Header-Only:** drop `include/kd3/*` into your project, and you are good to go. You are not tied to `xmake` as you build system of choice.  
-- **Extremely fast!** Like for real! k-NN queries in most scenarios are significantly faster compared to [nanoflann](https://github.com/jlblancoc/nanoflann), please check the compelte [benchmarks](./docs/benchmarking.md) for a comparative overview.
+- **Extremely fast!** Like for real! k-NN queries in most scenarios are significantly faster compared to [nanoflann](https://github.com/jlblancoc/nanoflann), please check the complete [benchmarking docs](./docs/FAQS.md) for a comparative overview.
 - **Trivially Offloadable:** queries are executed through a non-owning `KdTreeView` (using `std::span`), making the search logic trivially copyable and perfectly suited for GPU offloading, embedded computing and storage via memory mapped files.
 - **SIMD Optimized:** tree leaves are formatted as Structure-of-Arrays (SoA), allowing distance calculations to be fully vectorized in bulk.
 - **Zero-Allocation:** traversal uses a bounded local stack and in-place buffer manipulation. Building also needs no allocations as the final tree size is predetermined by construction. Hence, queries and building needs no dynamic memory and are distributed as standalone headers, so that `std::vector` does not pollute your codebase.  
@@ -81,6 +81,42 @@ I guess the moment the tree stops fitting in cache, performance drop miserably, 
 
 Feel free to tweak the parameters in its [code](./examples/render.raymarch.cpp) and see what happens. Enjoy!
 
+### Autzen Stadium (LiDAR)
+
+`render.autzen` visualizes a ~5M-point airborne LiDAR scan of Autzen Stadium. The cloud is not part of the repository: the evaluation suite downloads it and `laz2bin` converts it into the raw `.bin` format the viewer expects.
+
+```sh
+xmake f -m release --with_evaluation=y --with_demo=y
+xmake run fetch-datasets                    # -> datasets/autzen.laz
+xmake run laz2bin datasets/autzen.laz       # -> datasets/autzen.bin
+xmake run render.autzen
+```
+
+`--with_evaluation` provides `lastools` for the LAS/LAZ conversion, while `--with_demo` builds the viewer. If you only want to try the renderer, any `.bin`, `.ply` or `.xyz` cloud works, for example `xmake run render.autzen datasets/bunny.ply` after fetching the datasets.
+
+Useful options:
+
+- `--max N` caps the number of loaded points (`0` = load all);
+- `--shot` renders a single frame to `autzen_shot.png` and exits;
+- drag/scroll to orbit and zoom, `WASD` pans, `R`/`F` moves vertically, `HOME` resets, `G` toggles CPU/GPU.
+
+Keep `OMP_NUM_THREADS` below your logical core count so the render/upload threads are not starved.
+
+
+## Custom trees
+
+A tree is parameterized by `kd3::limits<Scalar, Dims, Distance, Payload>`:
+
+- `Scalar`: key type. `float` (default) or `double`, and fixed-point integer stored on native `intX_t` types.
+- `Dims`: number of dimensions.
+- `Distance`: type used for squared distances. `float` by default; for integer keys use a wide integer (e.g. `int64_t`) so the accumulation does not overflow.
+- `Payload`: `uint32_t` index by default, or another integral tag.
+
+**Leaf size: CPU vs GPU.** `cfg_t::leaf_size` is a compromise between backends. The GPU/GLSL traversal prefers `1` (every node is a single point, avoiding wasted per-leaf work), while the CPU SIMD kernels prefer larger leaves, roughly `32`–`128`. It is fixed per tree, so pick it for the backend you query with, or build separate trees for the CPU and GPU paths.
+
+**Fixed-point keys need an index.** Empty leaf slots are padded with `INF` coordinates and filtered by the `INF2` distance threshold. That works for floating point because `INF` is far above any realistic coordinate, but a bounded integer range has no such headroom, so integer padding is instead skipped through the `INF_IDX` sentinel. This requires `has_payload = INDEX`; without it (`NONE`), integer queries near the type boundaries (and asking for more neighbours than points exist) can return padding slots, and using such a configuration emits a compile-time warning.
+
+
 ## About performance & optimizations
 
 For fastest speed, profiling optimization are strongly suggested as they have shown a meaningful boost in performance for the building time of the kd-tree.  
@@ -101,6 +137,7 @@ The only other dependency is having OpenMP support on your system, or at the ver
 This project is packaged to be used via `xmake`, although using it is as a simple header library is totally fine while working from C++, so feel free to copy it in your project as long as licence and attribution is carried over.
 
 - `KD3_SIMD_PARALLELISM` to override the default parallism level, based on your architecture. Or just let autodetection do its job.
+- `KD3_USE_SIMD_QUERY` to use the hand-written SIMD query view (`query-simd.hpp`) as the alternative to the scalar `query.hpp` implementation. It requires AVX2+FMA or AVX-512; elsewhere it falls back to scalar. The demo targets enable it.
 
 ### Known issues
 
@@ -132,12 +169,14 @@ This runs a leaf-size by tree-size characterization over uniform random points a
 For proper benchmarking against structured synthetic distributions and real-world point clouds (Stanford scans, GeoNames cities, LiDAR tiles) instead of uniform random points:
 
 ```sh
-xmake f --with_evaluation=true
-xmake run fetch-datasets
+xmake f -m release --with_evaluation=y
+xmake run fetch-datasets            # downloads into ./datasets/
 xmake run benchmarks.comparative
 ```
 
-See [benchmarking.md](./docs/benchmarking.md) for details. As a baseline you can consider those for my older [workstation](./assets/results/5950X/).  
+`fetch-datasets` is an xmake target, not a standalone script: it only exists after configuring with `--with_evaluation`. It downloads `datasets/bunny.ply`, `dragon.ply`, `cities.xyz` and `autzen.laz`, skips files that are already present, retries only the missing ones on the next run, and falls back to the Georgia Tech mirror if the Stanford graphics host is unreachable. The benchmark reads `./datasets` by default; pass `--dir=PATH` to use another folder. The synthetic clouds are generated on the fly, so they run even if you skip the download.
+
+See [FAQS.md](./docs/FAQS.md) for the benchmark methodology, and [these results](./assets/results/5950X/) for a baseline from one of my older workstations.  
 
 Make sure you are in release mode to get meaningful results!  
 Feel free to share yours!

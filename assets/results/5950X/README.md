@@ -1,0 +1,1 @@
+Noisy baseline, dual channel 3200MT/s

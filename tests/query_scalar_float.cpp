@@ -7,23 +7,27 @@
 
 #include <kd3/kd3.hpp>
 
-#include <algorithm>
+#include "query_common.hpp"
+
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <random>
-#include <tuple>
 #include <vector>
 
 namespace {
 
-template <std::size_t D>
-using Pt = std::array<float, D>;
+using kd3test::Pt;
+using kd3test::close;
+using kd3test::make_coords;
+using kd3test::brute_knn;
+using kd3test::brute_ray;
 
 using Limits2 = kd3::limits<float, 2>;
 using Limits3 = kd3::limits<float, 3>;
 using Limits4 = kd3::limits<float, 4>;
+using Limits5 = kd3::limits<float, 5>;
+using Limits6 = kd3::limits<float, 6>;
 
 template <class Tree>
 using PtOf = typename Tree::point_t;
@@ -31,148 +35,21 @@ using PtOf = typename Tree::point_t;
 template <class Tree>
 static constexpr std::size_t Dim = std::tuple_size_v<typename Tree::point_t>;
 
-static bool close(float a, float b, float rel = 1e-4f) {
-    return std::fabs(a - b) <= rel * std::max(1.0f, std::fabs(a));
-}
-
-template <std::size_t D>
-static std::vector<Pt<D>> make_coords(std::mt19937& g, std::size_t n, float lo = -1000.0f,
-                                      float hi = 1000.0f) {
-    std::uniform_real_distribution<float> d(lo, hi);
-    std::vector<Pt<D>> v(n);
-    for (auto& p : v)
-        for (auto& x : p) x = d(g);
-    return v;
-}
-
-using BruteKnn = std::vector<std::pair<float, std::uint32_t>>;
-
-template <std::size_t D>
-static BruteKnn brute_knn(const std::vector<Pt<D>>& c, const Pt<D>& t, std::size_t k) {
-    std::vector<std::pair<float, std::uint32_t>> all(c.size());
-    for (std::size_t i = 0; i < c.size(); ++i) {
-        float s = 0.0f;
-        for (std::size_t d = 0; d < D; ++d) {
-            const float diff = t[d] - c[i][d];
-            s += diff * diff;
-        }
-        all[i] = {s, static_cast<std::uint32_t>(i)};
-    }
-    k = std::min(k, all.size());
-    std::partial_sort(all.begin(), all.begin() + k, all.end());
-    all.resize(k);
-    return all;
-}
-
-// Mirrors kd3::KdTreeView::ray_impl point test.
-template <std::size_t D>
-static bool brute_ray(const std::vector<Pt<D>>& c, const Pt<D>& ro, const Pt<D>& rd, float max_t,
-                      float radius, float& out_t, std::uint32_t& out_id) {
-    float rl2 = 0.0f;
-    for (std::size_t d = 0; d < D; ++d) rl2 += rd[d] * rd[d];
-    if (rl2 <= 0.0f) return false;
-    const float inv = 1.0f / rl2;
-    const float r2 = radius * radius;
-    const float eps = radius > 0.0f ? 0.0f : 1e-5f;
-    float best = max_t;
-    std::uint32_t id = std::numeric_limits<std::uint32_t>::max();
-    bool hit = false;
-    for (std::size_t i = 0; i < c.size(); ++i) {
-        float tn = 0.0f;
-        for (std::size_t d = 0; d < D; ++d) tn += (c[i][d] - ro[d]) * rd[d];
-        const float t = tn * inv;
-        if (t < 0.0f || t >= best) continue;
-        float d2 = 0.0f;
-        for (std::size_t d = 0; d < D; ++d) {
-            const float px = ro[d] + t * rd[d];
-            const float diff = c[i][d] - px;
-            d2 += diff * diff;
-        }
-        if (d2 <= r2 + eps) {
-            best = t;
-            id = static_cast<std::uint32_t>(i);
-            hit = true;
-        }
-    }
-    out_t = best;
-    out_id = id;
-    return hit;
-}
-
 template <class Tree>
 static void check_1nn(const std::vector<PtOf<Tree>>& coords, const std::vector<PtOf<Tree>>& qs) {
-    std::vector<typename Tree::FatPoint> fp(coords.size());
-    for (std::size_t i = 0; i < coords.size(); ++i)
-        fp[i] = {coords[i], static_cast<std::uint32_t>(i)};
-    auto tree = Tree::build(fp);
-    REQUIRE(tree.has_value());
-    for (const auto& t : qs) {
-        auto res = tree->query_1nn_inline(t);
-        REQUIRE(res.has_value());
-        const auto b = brute_knn<Dim<Tree>>(coords, t, 1);
-        CHECK(close(res->dist_sq, b[0].first));
-    }
+    kd3test::run_1nn<Tree, typename Tree::view_t>(coords, qs);
 }
 
 template <class Tree>
 static void check_knn(const std::vector<PtOf<Tree>>& coords, const std::vector<PtOf<Tree>>& qs,
                       std::size_t k) {
-    std::vector<typename Tree::FatPoint> fp(coords.size());
-    for (std::size_t i = 0; i < coords.size(); ++i)
-        fp[i] = {coords[i], static_cast<std::uint32_t>(i)};
-    auto tree = Tree::build(fp);
-    REQUIRE(tree.has_value());
-    std::vector<typename Tree::KnnResult> buf(k);
-    for (const auto& t : qs) {
-        auto res = tree->query_knn_inline(t, buf);
-        REQUIRE(res.has_value());
-        const auto b = brute_knn<Dim<Tree>>(coords, t, k);
-        REQUIRE(res->size() == b.size());
-        for (std::size_t j = 0; j < b.size(); ++j) CHECK(close((*res)[j].dist_sq, b[j].first));
-    }
+    kd3test::run_knn<Tree, typename Tree::view_t>(coords, qs, k);
 }
 
 template <class Tree>
 static void check_ray(const std::vector<PtOf<Tree>>& coords, std::mt19937& g, std::size_t nrays,
                       float radius) {
-    using P = PtOf<Tree>;
-    std::vector<typename Tree::FatPoint> fp(coords.size());
-    for (std::size_t i = 0; i < coords.size(); ++i)
-        fp[i] = {coords[i], static_cast<std::uint32_t>(i)};
-    auto tree = Tree::build(fp);
-    REQUIRE(tree.has_value());
-
-    P mn, mx;
-    for (std::size_t d = 0; d < Dim<Tree>; ++d) { mn[d] = 1e30f; mx[d] = -1e30f; }
-    for (const auto& p : coords)
-        for (std::size_t d = 0; d < Dim<Tree>; ++d) { mn[d] = std::min(mn[d], p[d]); mx[d] = std::max(mx[d], p[d]); }
-    float diag = 0.0f;
-    for (std::size_t d = 0; d < Dim<Tree>; ++d) diag += (mx[d]-mn[d])*(mx[d]-mn[d]);
-    diag = std::sqrt(diag);
-    const float max_t = diag;
-
-    std::uniform_real_distribution<float> u(0.0f, 1.0f);
-    std::normal_distribution<float> nd(0.0f, 1.0f);
-    for (std::size_t r = 0; r < nrays; ++r) {
-        P ro, rd;
-        for (std::size_t d = 0; d < Dim<Tree>; ++d) ro[d] = mn[d] + u(g) * (mx[d] - mn[d]);
-        float l = 0.0f;
-        for (std::size_t d = 0; d < Dim<Tree>; ++d) { rd[d] = nd(g); l += rd[d]*rd[d]; }
-        l = std::sqrt(l);
-        if (l < 1e-6f) continue;
-        for (std::size_t d = 0; d < Dim<Tree>; ++d) rd[d] /= l;
-
-        float bt; std::uint32_t bid;
-        const bool bhit = brute_ray<Dim<Tree>>(coords, ro, rd, max_t, radius, bt, bid);
-
-        auto res = tree->query_ray_inline(ro, rd, max_t, radius);
-        REQUIRE(res.has_value() == bhit);
-        if (bhit) CHECK(close(res->t, bt, 1e-3f));
-
-        auto resd = tree->query_ray_distance_inline(ro, rd, max_t, radius);
-        REQUIRE(resd.has_value() == bhit);
-        if (bhit) CHECK(close(*resd, bt, 1e-3f));
-    }
+    kd3test::run_ray<Tree, typename Tree::view_t>(coords, g, nrays, radius);
 }
 
 }  // namespace
@@ -241,6 +118,77 @@ TEST_CASE("k-NN matches brute force across configs and k") {
             check_knn<T_plain>(c, q, k);
             check_knn<T_aabb>(c, q, k);
         }
+    }
+}
+
+TEST_CASE("filtered 1-NN and k-NN match brute force") {
+    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 16}>;
+    using T_aabb = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = true}>;
+
+    auto accept = [](std::uint32_t id, const auto& target) {
+        return (id % 3u) != 0u || target[0] >= 0.0f;
+    };
+
+    std::mt19937 g(21);
+    for (std::size_t n : {1u, 17u, 200u, 1000u}) {
+        auto c = make_coords<3>(g, n);
+        auto q = make_coords<3>(g, 40);
+        kd3test::run_1nn_if<T_plain, T_plain::view_t>(c, q, accept);
+        kd3test::run_1nn_if<T_aabb, T_aabb::view_t>(c, q, accept);
+        kd3test::run_dist2_if<T_plain, T_plain::view_t>(c, q, accept);
+        kd3test::run_dist2_if<T_aabb, T_aabb::view_t>(c, q, accept);
+        for (std::size_t k : {1u, 2u, 5u, 16u}) {
+            kd3test::run_knn_if<T_plain, T_plain::view_t>(c, q, k, accept);
+            kd3test::run_knn_if<T_aabb, T_aabb::view_t>(c, q, k, accept);
+        }
+    }
+}
+
+TEST_CASE("filtered queries handle empty acceptance sets") {
+    using Tree = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = true}>;
+    std::vector<Tree::FatPoint> pts(32);
+    for (std::size_t i = 0; i < pts.size(); ++i)
+        pts[i] = {{static_cast<float>(i), 0.0f, 0.0f}, static_cast<std::uint32_t>(i)};
+
+    auto tree = Tree::build(pts);
+    REQUIRE(tree.has_value());
+
+    auto reject_all = [](std::uint32_t, const auto&) { return false; };
+
+    auto r = tree->query_1nn_if({4.0f, 0.0f, 0.0f}, reject_all);
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error() == Tree::error_t::NotFound);
+
+    std::array<Tree::KnnResult, 4> buf{};
+    auto rk = tree->query_knn_if({4.0f, 0.0f, 0.0f}, buf, reject_all);
+    REQUIRE(rk.has_value());
+    CHECK(rk->empty());
+}
+
+TEST_CASE("5D and 6D CPU queries match brute force") {
+    using T5 = kd3::KdTree<Limits5, {.leaf_size = 8, .has_aabb = true}>;
+    using T6 = kd3::KdTree<Limits6, {.leaf_size = 8, .has_aabb = true}>;
+
+    auto accept = [](std::uint32_t id, const auto&) { return (id % 4u) != 0u; };
+
+    std::mt19937 g(22);
+    {
+        auto c = make_coords<5>(g, 600);
+        auto q = make_coords<5>(g, 50);
+        kd3test::run_1nn<T5, T5::view_t>(c, q);
+        kd3test::run_knn<T5, T5::view_t>(c, q, 8);
+        kd3test::run_1nn_if<T5, T5::view_t>(c, q, accept);
+        kd3test::run_dist2_if<T5, T5::view_t>(c, q, accept);
+        kd3test::run_knn_if<T5, T5::view_t>(c, q, 8, accept);
+    }
+    {
+        auto c = make_coords<6>(g, 600);
+        auto q = make_coords<6>(g, 50);
+        kd3test::run_1nn<T6, T6::view_t>(c, q);
+        kd3test::run_knn<T6, T6::view_t>(c, q, 8);
+        kd3test::run_1nn_if<T6, T6::view_t>(c, q, accept);
+        kd3test::run_dist2_if<T6, T6::view_t>(c, q, accept);
+        kd3test::run_knn_if<T6, T6::view_t>(c, q, 8, accept);
     }
 }
 

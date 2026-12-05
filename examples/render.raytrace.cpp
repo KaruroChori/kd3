@@ -1,6 +1,5 @@
 /**
- * @file render.cpp
- * @author karurochari (adapted for KD)
+ * @author karurochari
  * @brief A very condensed demo to show how kd3 can be used for direct raytracing.
  * @version 0.1
  * @date 2026-05-11
@@ -9,10 +8,14 @@
  * 
  */
 
+// Suggestion for the user, cap OMP_NUM_THREADS below the logical core count.
+// Else the render/upload threads will be starved.
+
 #include <raylib.h>
 #include <rlgl.h>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <chrono>
 #include <omp.h>
@@ -20,8 +23,11 @@
 
 #include <kd3/kd3.hpp>
 #include <kd3/glsl.hpp>
-
-using TreeType = kd3::KdTree<kd3::limits<float>,{.leaf_size=32, .has_aabb=true}>;
+#ifndef KD3_DEMO_LEAF
+#define KD3_DEMO_LEAF 32
+#endif
+using TreeType = kd3::KdTree<kd3::limits<float>,{.leaf_size=KD3_DEMO_LEAF, .has_aabb=true}>;
+using ViewType = TreeType::view_t;
 
 // ---------------------------------------------------------
 // Core Math & Geometry
@@ -131,7 +137,7 @@ int main() {
               << std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count() 
               << " ms\n\n";
     kdtree.set_bbox(root_aabb.min, root_aabb.max);
-    auto view = kdtree.view();
+    ViewType view(kdtree.view());  // TEMP: SIMD view
 
     // 3. Setup GPU Environment
     // Generate the GLSL implementation directly targeted for our active config
@@ -271,7 +277,8 @@ int main() {
         } else {
             double cpu_start = GetTime();
 
-            #pragma omp parallel for schedule(dynamic, 4)
+            long n_hits = 0;
+            #pragma omp parallel for schedule(dynamic, 4) reduction(+:n_hits)
             for (int y = 0; y < H; ++y) {
                 for (int x = 0; x < W; ++x) {
                     float u = (2.0f * (x + 0.5f) - W) / H;
@@ -285,6 +292,7 @@ int main() {
                     auto hit_opt = view.query_ray(ro_arr, rd_arr, 1000.0f, 0.01f);
 
                     if (hit_opt.has_value()) {
+                        ++n_hits;
                         Vec3 n = master_points[hit_opt->payload_id].normal;
                         float diff = std::fmax(0.1f, n.dot(Vec3{0.5f, 1.0f, -0.5f}.normalize()));
                         Vec3 c = {0.3f, 0.6f, 0.9f}; // Blue theme matching shader
@@ -295,6 +303,9 @@ int main() {
                 }
             }
             last_render_ms = (GetTime() - cpu_start) * 1000.0;
+            if (std::getenv("KD3_DEMO_TRACE"))
+                std::cout << "RENDER_MS " << last_render_ms << " HITS " << n_hits << "\n"
+                          << std::flush;
 
             UpdateTexture(tex, fb.data());
             BeginDrawing();

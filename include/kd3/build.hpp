@@ -76,7 +76,7 @@ struct Builder {
     std::span<NodeBox>   boxes;
     std::size_t B;
 
-    inline void set_dim(std::size_t i, uint8_t dim) {
+    inline void set_dim(std::size_t i, uint16_t dim) {
         const std::size_t dims_per_word = KdTreeView<Limits, Cfg>::dims_per_word;
         const std::size_t dim_bits = KdTreeView<Limits, Cfg>::dim_bits;
         const std::size_t block = i / dims_per_word;
@@ -139,9 +139,9 @@ struct Builder {
             }
         }
 
-        std::uint8_t best_dim = 0;
+        std::size_t best_dim = 0;
         scalar_t max_ex = max_b[0] - min_b[0];
-        for (std::uint8_t d = 1; d < Limits::D; ++d)
+        for (std::size_t d = 1; d < Limits::D; ++d)
             if (max_b[d] - min_b[d] > max_ex) { max_ex = max_b[d] - min_b[d]; best_dim = d; }
 
         const std::size_t left_buckets = build_left_buckets(current_buckets);

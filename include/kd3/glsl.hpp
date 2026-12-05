@@ -78,7 +78,8 @@ inline std::string generate_glsl_dyn(const GlslConfigDyn& glsl_cfg = {}) {
         if (glsl_cfg.D <= 2) return 1;
         else if (glsl_cfg.D <= 4) return 2;
         else if (glsl_cfg.D <= 16) return 4;
-        else return 8; // Max 256 dimensions
+        else if (glsl_cfg.D <= 256) return 8;
+        else return 16;
     }();
     size_t dim_mask = (1ULL << dim_bits) - 1;;
     size_t dims_per_word = 64 / dim_bits;

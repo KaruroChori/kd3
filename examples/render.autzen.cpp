@@ -1,13 +1,15 @@
 /**
- * @file render.cpp
  * @author karurochari
- * @brief A very condensed demo to show how this kd-tree can be used for rendering.
+ * @brief A very condensed demo to show how this kd-tree can be used for rendering a point of clouds.
  * @version 0.1
  * @date 2026-05-07
  * 
  * @copyright Copyright (c) 2026
  * 
  */
+
+// Suggestion for the user, cap OMP_NUM_THREADS below the logical core count.
+// Else the render/upload threads will be starved.
 
 #include <raylib.h>
 #include <rlgl.h>
@@ -24,8 +26,11 @@
 
 #include <kd3/kd3.hpp>
 #include <kd3/glsl.hpp>
-
-using TreeType = kd3::KdTree<kd3::limits<float>,{.leaf_size=32, .has_aabb=true}>;
+#ifndef KD3_DEMO_LEAF
+#define KD3_DEMO_LEAF 32
+#endif
+using TreeType = kd3::KdTree<kd3::limits<float>,{.leaf_size=KD3_DEMO_LEAF, .has_aabb=true}>;
+using ViewType = TreeType::view_t;
 
 // ---------------------------------------------------------
 // Core Math & Geometry
@@ -158,7 +163,7 @@ inline Vec3 eigvec3(const float m[3][3], int which) {
 // `surfels` gives the actual neighbor coordinates (via payload_id). Returns the
 // outward-ish normal (oriented toward +z for terrain) and the local spacing.
 inline Vec3 pca_normal(const Vec3& q, const std::vector<Surfel>& surfels,
-                       const kd3::KdTreeView<kd3::limits<float>, TreeType::cfg>& view,
+                       const ViewType& view,
                        float& out_spacing) {
     std::array<TreeType::KnnResult, 1> nb;
     TreeType::point_t qt = q; // via Vec3::operator point_t()
@@ -229,7 +234,7 @@ QueryResult evaluate_surfel(const Vec3& p, float dist_to_point_sq, int idx, cons
 // ---------------------------------------------------------
 int main(int argc, char** argv) {
     bool shot_mode = false;
-    const char* dataset = "private/autzen.bin"; // kept out of datasets/ so the benchmark ignores it
+    const char* dataset = "datasets/autzen.bin"; // generated from datasets/autzen.laz by laz2bin
     size_t max_points = 0; // 0 = load all
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -237,17 +242,35 @@ int main(int argc, char** argv) {
         else if (a == "--max" && i + 1 < argc) max_points = static_cast<size_t>(atoll(argv[++i]));
         else dataset = argv[i];
     }
-    const int W = 1280, H = 720;
-    InitWindow(W, H, "kd3 demo renderer");
-    SetTargetFPS(0); // VSYNC off to benchmark "raw" render time
-
     std::cout << "Loading " << dataset << " ...\n" << std::flush;
     std::vector<Surfel> master_points;
     if (!load_points(dataset, max_points, master_points) || master_points.empty()) {
+        const std::string path = dataset;
         std::cerr << "failed to load " << dataset << "\n";
+        if (path.size() >= 4 && (path.compare(path.size() - 4, 4, ".laz") == 0 ||
+                                 path.compare(path.size() - 4, 4, ".las") == 0)) {
+            std::cerr << "This viewer reads .bin, .ply and .xyz, not LAS/LAZ.\n"
+                         "Configure with --with_evaluation and convert it first:\n"
+                         "    xmake run laz2bin " << path << "\n";
+        } else if (path == "datasets/autzen.bin") {
+            std::cerr << "The Autzen LiDAR cloud is not shipped with the repository.\n"
+                         "Configure with --with_evaluation (and --with_demo for this viewer), then:\n"
+                         "    xmake run fetch-datasets\n"
+                         "    xmake run laz2bin datasets/autzen.laz\n"
+                         "\nOr render another cloud directly, for example:\n"
+                         "    xmake run render.autzen datasets/bunny.ply\n";
+        } else {
+            std::cerr << "Check that the path exists. For a LAS/LAZ source, configure with\n"
+                         "--with_evaluation and convert it first:\n"
+                         "    xmake run laz2bin " << path << "\n";
+        }
         return 1;
     }
     std::cout << "Loaded " << master_points.size() << " points\n" << std::flush;
+
+    const int W = 1280, H = 720;
+    InitWindow(W, H, "kd3 demo renderer");
+    SetTargetFPS(0); // VSYNC off to benchmark "raw" render time
 
     // Center on the point centroid (the cloud is lopsided; bbox center is far
     // from where the mass actually is), scale so the largest horizontal extent
@@ -297,7 +320,7 @@ int main(int argc, char** argv) {
               << " ms\n\n";
 
     // Obtain Trivially-Copyable View
-    auto view = kdtree.view();
+    ViewType view(kdtree.view());  // TEMP: SIMD view
 
     // One-time PCA pass: recover normals + local spacing for every surfel,
     // using the kd-tree's own k-NN. Parallelized with OpenMP.

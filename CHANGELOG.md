@@ -5,6 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-11-06
+
+### Added
+
+- Support for dimensions higher than 256. Not meant for any real world usage per se, but it was needed for a super secret side project.
+- Introduced machinery to support custom SIMD kernels for different architectures. The AVX2/AVX512 kernels remain experimental and opt-in.
+- `_if` variants of the 1-NN, k-NN, and distance queries, allowing callers to filter candidates with a predicate without post-filtering results.
+- `limits::EPS_v<T>` / `limits::EPS`, parameterizing the ray-query epsilon instead of a hard-coded `1e-5f`.
+- Expanded the doctest suite with SIMD, fixed-point, higher-dimensional, and filtered-query differential tests.
+- Extra benchmarks for SIMD profiling, leaf-size sweeps, and fixed-point microbenchmarks.
+- An example wrapping the immutable kd3 tree into a mutable structure. Not production-ready; kept in `examples/mutable`.
+- A `laz2bin` build target, clearer dataset instructions, and a mirror fallback for the Stanford bunny/dragon scans.
+- Updated benchmark result sets for the 5950X, 9950X3D2, and Xeon 6252.
+
+### Changed
+
+- `node_dist_sq` is now branchless; the data-dependent branches were the dominant cost in AABB-pruned queries on both the scalar and SIMD views.
+- `cfg_t::vector_width` selects the SIMD kernel width at compile time (`0` = native, otherwise `8` or `16`). Mostly meant for older Xeons with weak 512-bit paths without fully disabling AVX512 in the build.
+- Refactored several operations to be more SIMD-friendly, improving non-`fast` query performance.
+- SIMD query code now lives in `query.avx.hpp` and supports 16-bit dimensions.
+- Documentation and benchmarking tooling were cleaned up; dataset fetching now supports mirrors and better retry handling.
+
+### Fixed
+
+- The C GLSL configuration now exposes `binding_boxes` and `has_aabb`, matching the C++ shader generator.
+
 ## [1.4.0] - 2026-10-05
 
 ### Added

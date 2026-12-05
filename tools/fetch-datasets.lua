@@ -1,12 +1,13 @@
 --! @file fetch-datasets.lua
 --! Downloads and prepares real-world point-cloud datasets into ./datasets
---! for use by the benchmarks.comparative target. Invoked via:
+--! for the benchmarks.comparative target and the render.autzen demo. Invoked via:
 --!
 --!     xmake run fetch-datasets
 --!
 --! Files already present are skipped, so re-running is cheap and offline-safe.
 --! All sources are freely redistributable for research/benchmarking purposes:
---!   - bunny / dragon : Stanford 3D Scanning Repository
+--!   - bunny / dragon : Stanford 3D Scanning Repository, mirrored by the Georgia
+--!                      Tech Large Geometric Models Archive
 --!   - cities         : GeoNames (CC-BY 4.0), converted from TSV to lon-lat-elev XYZ
 --!   - autzen         : PDAL sample LiDAR scan (LASzip-compressed)
 --!
@@ -22,16 +23,26 @@ local tmp_root = path.join(datasets_root, ".tmp")
 local manifest = {
     {
         name = "bunny",
-        urls = {"https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz"},
+        urls = {
+            -- Georgia Tech mirror first: graphics.stanford.edu is unreachable from
+            -- some networks, and this copy is already just the reconstruction.
+            {url = "https://sites.cc.gatech.edu/data_files/large_models/bunny.ply.gz",
+             keep = "bunny.ply"},
+            {url = "https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz",
+             keep = "bun_zipper.ply"}
+        },
         archive = true,
-        keep = "bun_zipper.ply",
         out = "bunny.ply"
     },
     {
         name = "dragon",
-        urls = {"https://graphics.stanford.edu/pub/3Dscanrep/dragon/dragon_recon.tar.gz"},
+        urls = {
+            {url = "https://sites.cc.gatech.edu/data_files/large_models/dragon.ply.gz",
+             keep = "dragon.ply"},
+            {url = "https://graphics.stanford.edu/pub/3Dscanrep/dragon/dragon_recon.tar.gz",
+             keep = "dragon_vrip.ply"}
+        },
         archive = true,
-        keep = "dragon_vrip.ply",
         out = "dragon.ply"
     },
     {
@@ -94,26 +105,29 @@ target("fetch-datasets")
         end
 
         -- Returns the path of a successfully downloaded file, or nil.
-        local function download(urls)
-            for _, url in ipairs(urls) do
-                -- Keep the source basename so utils.archive can infer the format
-                -- from a proper .tar.gz / .zip / .laz extension.
-                local candidate = path.join(tmp_root, string.match(url, "[^/]+$"))
-                os.rm(candidate)
-                try {
-                    function()
-                        http.download(url, candidate)
-                    end
-                }
-                if os.isfile(candidate) and os.filesize(candidate) > 4096 then
-                    -- Files below 4KB are treated as failures: they are typically
-                    -- Git-LFS pointers or HTML error pages rather than real data.
-                    return candidate
+        local function download(url)
+            -- Keep the source basename so utils.archive can infer the format
+            -- from a proper .tar.gz / .zip / .laz extension.
+            local candidate = path.join(tmp_root, string.match(url, "[^/]+$"))
+            os.rm(candidate)
+            try {
+                function()
+                    http.download(url, candidate)
                 end
-                os.rm(candidate)
+            }
+            if os.isfile(candidate) and os.filesize(candidate) > 4096 then
+                -- Files below 4KB are treated as failures: they are typically
+                -- Git-LFS pointers or HTML error pages rather than real data.
+                return candidate
             end
+            os.rm(candidate)
             return nil
-        end        -- Returns true on success or benign skip; false marks the dataset as failed.
+        end
+
+        -- Returns true on success or benign skip; false marks the dataset as failed.
+        -- Each entry in spec.urls can be a plain URL string or {url=..., keep=...};
+        -- the per-entry `keep` is needed when mirrors package the same cloud under
+        -- different filenames (e.g. bunny.ply.gz vs bunny.tar.gz).
         local function fetch_one(spec)
             local dst = path.join(datasets_root, spec.out)
 
@@ -125,36 +139,54 @@ target("fetch-datasets")
             print(format("[fetch] %s ...", spec.name))
             os.mkdir(tmp_root)
 
-            local raw = download(spec.urls)
-            local ok = false
-            if raw then
-                ok = true
-            else
-                print(format("[warn] could not download %s; skipping (network issue?)", spec.name))
-            end
-
-            if ok and spec.archive then
-                local extractdir = path.join(tmp_root, "extracted")
-                os.rm(extractdir)
-                archive.extract(raw, extractdir)
-                local inner = locate(extractdir, spec.keep)
-                if not inner then
-                    print(format("[warn] %s missing expected member %s", spec.name, spec.keep))
-                    ok = false
-                elseif spec.geonames then
-                    geonames_to_xyz(inner, dst)
+            for _, entry in ipairs(spec.urls) do
+                local url = type(entry) == "table" and entry.url or entry
+                local keep = type(entry) == "table" and entry.keep or spec.keep
+                local raw = download(url)
+                if raw then
+                    if spec.archive then
+                        local extractdir = path.join(tmp_root, "extracted")
+                        os.rm(extractdir)
+                        local extracted = try {
+                            function()
+                                archive.extract(raw, extractdir)
+                                return true
+                            end,
+                            catch {
+                                function (errors)
+                                    return false
+                                end
+                            }
+                        }
+                        local inner = extracted and locate(extractdir, keep) or nil
+                        if inner then
+                            if spec.geonames then
+                                geonames_to_xyz(inner, dst)
+                            else
+                                os.cp(inner, dst)
+                            end
+                            os.rm(extractdir)
+                            os.rm(raw)
+                            print(format("[ok]   %-8s -> %s", spec.name, dst))
+                            return true
+                        end
+                        print(format("[warn] %s: %s not found after extracting %s; trying next mirror",
+                                     spec.name, keep, url))
+                        os.rm(extractdir)
+                    else
+                        os.mv(raw, dst)
+                        print(format("[ok]   %-8s -> %s", spec.name, dst))
+                        return true
+                    end
+                    os.rm(raw)
                 else
-                    os.cp(inner, dst)
+                    print(format("[warn] could not download %s from %s; trying next mirror",
+                                 spec.name, url))
                 end
-                os.rm(extractdir)
-            elseif ok then
-                os.mv(raw, dst)
             end
 
-            if ok then
-                print(format("[ok]   %-8s -> %s", spec.name, dst))
-            end
-            return ok
+            print(format("[warn] could not download %s; skipping (all mirrors failed)", spec.name))
+            return false
         end
 
         os.mkdir(datasets_root)
@@ -174,6 +206,7 @@ target("fetch-datasets")
         else
             print("\nAll datasets ready under " .. datasets_root)
             print("Now run: xmake run benchmarks.comparative")
+            print("Autzen demo (needs --with_demo): xmake run laz2bin datasets/autzen.laz && xmake run render.autzen")
         end
     end)
 target_end()

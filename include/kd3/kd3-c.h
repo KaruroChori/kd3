@@ -63,6 +63,10 @@ extern "C" {
 #   define KD3_HAS_PAYLOAD INDEX
 #endif
 
+#ifndef KD3_HAS_AABB
+#   define KD3_HAS_AABB 0
+#endif
+
 #ifndef KD3_THRES_THREAD
 #   define KD3_THRES_THREAD 10000
 #endif
@@ -125,10 +129,12 @@ typedef struct {
     uint32_t           binding_vals;
     uint32_t           binding_dims;
     uint32_t           binding_bks;
+    uint32_t           binding_boxes;
     uint32_t           max_k;
     uint32_t           D;
     uint32_t           leaf_size;
     int32_t            has_payload;  /* 0=NONE, 1=INDEX, 2=OTHER */
+    int32_t            has_aabb;     /* 0 = off, 1 = on */
     uint32_t           max_stack_depth;
     uint32_t           simd_parallelism;
 } KD3$(glsl_config_t);
@@ -273,7 +279,8 @@ constexpr kd3::cfg_t cfg{
     .max_stack_depth = KD3_MAX_STACK_DEPTH,
     .thres_thread = KD3_THRES_THREAD,
     .leaf_size = KD3_LEAF_SIZE,
-    .has_payload = kd3::cfg_t::has_payload_t::KD3_HAS_PAYLOAD
+    .has_payload = kd3::cfg_t::has_payload_t::KD3_HAS_PAYLOAD,
+    .has_aabb = KD3_HAS_AABB != 0
 };
 
 using Tree = kd3::KdTree<kd3::limits<KD3_BASE_TYPE, KD3_DIMENSIONS, KD3_DISTANCE_TYPE, KD3_PAYLOAD_TYPE>, cfg>;
@@ -425,10 +432,12 @@ KD3$(glsl_config_t) KD3$(glsl_default_config)(void) {
     cfg.binding_vals     = 0;
     cfg.binding_dims     = 1;
     cfg.binding_bks      = 2;
+    cfg.binding_boxes    = 3;
     cfg.max_k            = 8;
     cfg.D                = KD3_DIMENSIONS;
     cfg.leaf_size        = KD3_LEAF_SIZE;
     cfg.has_payload      = static_cast<int32_t>(kd3::cfg_t::has_payload_t::KD3_HAS_PAYLOAD);
+    cfg.has_aabb         = KD3_HAS_AABB != 0 ? 1 : 0;
     cfg.max_stack_depth  = KD3_MAX_STACK_DEPTH;
     cfg.simd_parallelism = kd3::cfg_t::simd_parallelism;
     return cfg;
@@ -442,10 +451,12 @@ char *KD3$(glsl_generate_string)(const KD3$(glsl_config_t) *config) {
     dyn.binding_vals     = config->binding_vals;
     dyn.binding_dims     = config->binding_dims;
     dyn.binding_bks      = config->binding_bks;
+    dyn.binding_boxes    = config->binding_boxes;
     dyn.max_k            = config->max_k;
     dyn.D                = config->D;
     dyn.leaf_size        = config->leaf_size;
     dyn.has_payload      = static_cast<kd3::cfg_t::has_payload_t>(config->has_payload);
+    dyn.has_aabb         = config->has_aabb != 0;
     dyn.max_stack_depth  = config->max_stack_depth;
     dyn.simd_parallelism = config->simd_parallelism;
 
@@ -473,6 +484,7 @@ void KD3$(free_string)(char *str) {
 #undef KD3_DISTANCE_TYPE
 #undef KD3_LEAF_SIZE
 #undef KD3_HAS_PAYLOAD
+#undef KD3_HAS_AABB
 #undef KD3_THRES_THREAD
 #undef KD3_MAX_STACK_DEPTH
 #undef KD3_DIMENSIONS

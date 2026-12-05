@@ -1,7 +1,6 @@
 /**
- * @file render.cpp
  * @author karurochari
- * @brief A very condensed demo to show how this kd-tree can be used for rendering.
+ * @brief A very condensed demo to show how this kd-tree can be used for rendering via raymarching.
  * @version 0.1
  * @date 2026-05-07
  * 
@@ -9,10 +8,14 @@
  * 
  */
 
+// Suggestion for the user, cap OMP_NUM_THREADS below the logical core count.
+// Else the render/upload threads will be starved.
+
 #include <raylib.h>
 #include <rlgl.h>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <chrono>
 #include <omp.h>
@@ -20,8 +23,11 @@
 
 #include <kd3/kd3.hpp>
 #include <kd3/glsl.hpp>
-
-using TreeType = kd3::KdTree<kd3::limits<float>,{.leaf_size=32, .has_aabb=true}>;
+#ifndef KD3_DEMO_LEAF
+#define KD3_DEMO_LEAF 32
+#endif
+using TreeType = kd3::KdTree<kd3::limits<float>,{.leaf_size=KD3_DEMO_LEAF, .has_aabb=true}>;
+using ViewType = TreeType::view_t;
 
 // ---------------------------------------------------------
 // Core Math & Geometry
@@ -141,7 +147,7 @@ int main() {
               << " ms\n\n";
 
     // Obtain Trivially-Copyable View
-    auto view = kdtree.view();
+    ViewType view(kdtree.view());  // TEMP: SIMD view
 
     // Generate GPU GLSL Code matching our C++ template exactly
     constexpr kd3::GlslConfig glsl_cfg {
@@ -318,7 +324,8 @@ void main() {
         } else {
             double cpu_start = GetTime();
 
-            #pragma omp parallel for schedule(dynamic, 4)
+            long n_queries = 0, n_steps = 0;
+            #pragma omp parallel for schedule(dynamic, 4) reduction(+:n_queries,n_steps)
             for (int y = 0; y < H; ++y) {
                 for (int x = 0; x < W; ++x) {
                     float u = (2.0f * (x + 0.5f) - W) / H;
@@ -328,6 +335,7 @@ void main() {
                     float t = 0.0f; bool hit = false; Vec3 p, n;
                     for (int i = 0; i < 64; ++i) {
                         p = ro + rd * t;
+                        ++n_steps;
                         
                         QueryResult res;
                         
@@ -336,6 +344,7 @@ void main() {
                         if (root_dist_sq > 0.001f) {
                             res = { std::sqrt(root_dist_sq), {0,1,0} };
                         } else {
+                            ++n_queries;
                             TreeType::point_t target = {p.x, p.y, p.z};
                             auto knn_opt = view.query_1nn(target);
                             
@@ -359,6 +368,9 @@ void main() {
                 }
             }
             last_render_ms = (GetTime() - cpu_start) * 1000.0;
+            if (std::getenv("KD3_DEMO_TRACE"))
+                std::cout << "RENDER_MS " << last_render_ms << " QUERIES " << n_queries
+                          << " STEPS " << n_steps << "\n" << std::flush;
 
             UpdateTexture(tex, fb.data());
             BeginDrawing();

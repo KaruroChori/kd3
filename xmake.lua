@@ -1,4 +1,4 @@
-local version = os.getenv("KD3_VERSION") or "1.4.0"
+local version = os.getenv("KD3_VERSION") or "1.5.0"
 local major, minor, patch = version:match("^(%d+)%.?(%d*)%.?(%d*)")
 set_version(version)
 set_license("AGPL-3.0-only")
@@ -18,6 +18,15 @@ option("native")
     set_category("Build Options")
     set_description("Tune for the local CPU (-march=native, -ffast-math) in release builds")
 option_end()
+
+option("use_custom_simd")
+    set_default(false)
+    set_showmenu(true)
+    set_category("Build Options")
+    set_description("EXPERIMENTAL: use the hand-written custom SIMD query view (defines KD3_USE_SIMD_QUERY)")
+option_end()
+
+local custom_simd = has_config("use_custom_simd")
 
 local omp_package = has_config("use_openmp") and "openmp" or "omp-stub"
 add_requires(omp_package)
@@ -51,11 +60,24 @@ target("kd3")
     add_headerfiles("include/(**)", {prefixdir = ""})
     add_files("lib/kd3/**.cpp")
     add_packages(omp_package)
+    if custom_simd then
+        add_defines("KD3_USE_SIMD_QUERY")
+    end
     if is_mode("release") then
         set_optimize("fastest")
         -- Instruct the compiler to use AVX and fast-math to ensure auto-vectorization
         if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
     end
+
+target("kd3-glslgen")
+    set_kind("binary")
+    add_files("tools/glslgen.cpp")
+    add_includedirs("include", {public=true})
+    if is_mode("release") then
+        set_optimize("fastest")
+        if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+    end
+    set_default(false)
 
 target("c-interface")
     set_kind("binary")
@@ -63,6 +85,9 @@ target("c-interface")
     add_includedirs("include", {public=true})    
     add_packages(omp_package)
     add_deps("kd3")
+    if custom_simd then
+        add_defines("KD3_USE_SIMD_QUERY")
+    end
     if is_mode("release") then
         set_optimize("fastest")
         -- Instruct the compiler to use AVX and fast-math to ensure auto-vectorization
@@ -72,14 +97,81 @@ target("c-interface")
 
 target("tests")
     set_kind("binary")
-    add_files("tests/**.cpp")
+    add_files("tests/main.cpp", "tests/query_scalar_float.cpp", "tests/c_api.cpp")
     add_includedirs("include", {public=true})
     add_packages(omp_package)
     add_packages("doctest")
     -- Dodge the known GCC auto-vectorizer bug on tiny trees (see README).
     add_cxxflags("-fno-tree-vectorize")
+    if custom_simd then
+        add_files("tests/query_simd_float.cpp", "tests/query_simd_fixed.cpp")
+        if is_arch("x86_64", "i386") then
+            add_cxxflags("-mavx2", "-mfma")
+        end
+    end
     if is_mode("release") then
         set_optimize("fastest")
+    end
+    set_default(false)
+
+if custom_simd then
+
+    target("simd-float-micro")
+        set_kind("binary")
+        add_files("benchmarks/simd_float_micro.cpp")
+        add_defines("KD3_USE_SIMD_QUERY")
+        add_includedirs("include", {public=true})
+        add_packages(omp_package)
+        if is_arch("x86_64", "i386") then
+            add_cxxflags("-mavx2", "-mfma")
+        end
+        if is_mode("release") then
+            set_optimize("fastest")
+            if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+        end
+        set_default(false)
+
+    target("simd-fixed-micro")
+        set_kind("binary")
+        add_files("benchmarks/simd_fixed_micro.cpp")
+        add_defines("KD3_USE_SIMD_QUERY")
+        add_includedirs("include", {public=true})
+        add_packages(omp_package)
+        if is_arch("x86_64", "i386") then
+            add_cxxflags("-mavx2", "-mfma")
+        end
+        if is_mode("release") then
+            set_optimize("fastest")
+            if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+        end
+        set_default(false)
+
+end
+
+-- Leaf-size characterization across scene distributions (surface vs volume).
+target("benchmarks.leafscenes")
+    set_kind("binary")
+    add_files("benchmarks/leafscenes.cpp")
+    add_defines("KD3_USE_SIMD_QUERY")
+    add_includedirs("include", {public=true})
+    add_packages(omp_package)
+    if is_mode("release") then
+        set_optimize("fastest")
+        if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+    end
+    set_default(false)
+
+-- kd3-mut try-out: interleaved insert/erase/kNN differential check.
+target("example.mutable")
+    set_kind("binary")
+    add_files("examples/mutable/main.cpp")
+    add_includedirs("include", {public=true})
+    add_packages(omp_package)
+    -- Dodge the known GCC auto-vectorizer bug in the builder (see README).
+    add_cxxflags("-fno-tree-vectorize")
+    if is_mode("release") then
+        set_optimize("fastest")
+        if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
     end
     set_default(false)
 
@@ -95,22 +187,12 @@ target("sweep")
     end
     set_default(false)
 
-target("kd3-glslgen")
-    set_kind("binary")
-    add_files("tools/glslgen.cpp")
-    add_includedirs("include", {public=true})
-    if is_mode("release") then
-        set_optimize("fastest")
-        if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
-    end
-    set_default(false)
-
 -- Option that allows to build the UI demos, disabled by default to avoid unwanted extra dependencies
 option("with_demo")
     set_default(false)
     set_showmenu(true)
     set_category("Build Options")
-    set_description("Build the GPU/CPU graphical raymarching demo")
+    set_description("Build the graphical demos (render.raymarch, render.raytrace, render.autzen)")
 option_end()
 
 -- Option that enables the dataset-driven evaluation suite. gating expensive deps
@@ -118,7 +200,7 @@ option("with_evaluation")
     set_default(false)
     set_showmenu(true)
     set_category("Build Options")
-    set_description("Build the real-world-dataset benchmarking suite (fetch-datasets, benchmarks.datasets)")
+    set_description("Build the real-world-dataset suite (fetch-datasets, laz2bin, benchmarks.comparative)")
 option_end()
 
 if has_config("with_evaluation") then
@@ -134,6 +216,21 @@ end
 
 if has_config("with_evaluation") then
     includes("tools/fetch-datasets.lua")
+
+    -- Converts a downloaded LAS/LAZ cloud into the raw float32 XYZ format used
+    -- by the renderer: `xmake run laz2bin datasets/autzen.laz`.
+    target("laz2bin")
+        set_kind("binary")
+        add_files("tools/laz2bin.cpp")
+        add_packages("lastools")
+        -- Same static-linked, evaluation-only lastools caveat as the benchmark.
+        set_policy("check.target_package_licenses", false)
+        if is_mode("release") then
+            set_optimize("fastest")
+            if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+        end
+        set_rundir(os.projectdir())
+        set_default(false)
 
     target("benchmarks.comparative")
         set_kind("binary")
@@ -168,6 +265,9 @@ if has_config("with_demo") then
         add_deps("kd3")
         add_packages("raylib")
         add_packages(omp_package)
+        if custom_simd then
+            add_defines("KD3_USE_SIMD_QUERY")
+        end
         if is_mode("release") then
             set_optimize("fastest")
             -- Instruct the compiler to use AVX and fast-math to ensure auto-vectorization
@@ -180,6 +280,9 @@ if has_config("with_demo") then
         add_deps("kd3")
         add_packages("raylib")
         add_packages(omp_package)
+        if custom_simd then
+            add_defines("KD3_USE_SIMD_QUERY")
+        end
         if is_mode("release") then
             set_optimize("fastest")
             -- Instruct the compiler to use AVX and fast-math to ensure auto-vectorization
@@ -193,6 +296,9 @@ if has_config("with_demo") then
         add_deps("kd3")
         add_packages("raylib")
         add_packages(omp_package)
+        if custom_simd then
+            add_defines("KD3_USE_SIMD_QUERY")
+        end
         if is_mode("release") then
             set_optimize("fastest")
             -- Instruct the compiler to use AVX and fast-math to ensure auto-vectorization

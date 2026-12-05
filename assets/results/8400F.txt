@@ -1,4 +1,4 @@
-# Outdated, waiting for a new trial
+# Outdated, waiting for a new trial which will probably never come as a newer processor now sits in that machine.
 
 Starting kd3 LEAF_SIZE Characterization Sweep (5 trials per config)...
 

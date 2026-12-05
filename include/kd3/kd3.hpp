@@ -68,6 +68,7 @@ class KdTree {
 public:
     constexpr static cfg_t cfg = _cfg;
 
+    using limits_t = Limits;
     using scalar_t = Limits::scalar_t;
     using distance_t = Limits::distance_t;
     using point_t = Limits::point_t;
@@ -77,6 +78,12 @@ public:
     using LeafBucket = KdTreeView<Limits,cfg>::LeafBucket;
     using NodeBox = KdTreeView<Limits,cfg>::NodeBox;
     using error_t = KdTreeView<Limits,cfg>::error_t;
+
+#if defined(KD3_USE_SIMD_QUERY) && defined(KD3_SIMD_QUERY_AVAILABLE)
+    using view_t = KdTreeViewSIMD<Limits, cfg>;
+#else
+    using view_t = KdTreeView<Limits, cfg>;
+#endif
 
 private:
     using BucketVec = std::vector<LeafBucket, detail::no_init_allocator<LeafBucket>>;
@@ -128,14 +135,30 @@ public:
      * 
      * @return KdTreeView The view of this tree after building.
      */
-    KdTreeView<Limits,cfg> view() const noexcept {
-        return KdTreeView<Limits,cfg>(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
+    view_t view() const noexcept {
+        return view_t(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
     }
+
+#if defined(KD3_USE_SIMD_QUERY) && defined(KD3_SIMD_QUERY_AVAILABLE)
+    /**
+     * @brief Extracts the non-owning scalar view of this tree.
+     */
+    KdTreeView<Limits, cfg> view_scalar() const noexcept {
+        return KdTreeView<Limits, cfg>(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
+    }
+
+    /**
+     * @brief Extracts the non-owning SIMD view of this tree.
+     */
+    KdTreeViewSIMD<Limits, cfg> view_simd() const noexcept {
+        return KdTreeViewSIMD<Limits, cfg>(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
+    }
+#endif
 
     /**
      * @brief Implicit conversion to view.
      */
-    operator KdTreeView<Limits,cfg>() const noexcept {
+    operator view_t() const noexcept {
         return view();
     }
 
@@ -176,6 +199,18 @@ public:
     }
 
     /**
+     * @brief Forwarding method to find the nearest neighbour accepted by a predicate.
+     *
+     * @param target scalar_t array representing the query coordinates.
+     * @param accept Callable with signature bool(payload_t, const point_t&).
+     * @return The nearest accepted point, or error codes.
+     */
+    template <class Accept>
+    KD3_INLINE std::expected<KnnResult, error_t> query_1nn_if(const point_t target, Accept&& accept) const noexcept {
+        return view().query_1nn_if(target, accept);
+    }
+
+    /**
      * @brief Forwarding method to find the distance (squared) from the nearest neighbor (1-NN) of a given target.
      * 
      * @param target scalar_t array representing the query coordinates.
@@ -183,6 +218,18 @@ public:
      */
     KD3_INLINE std::expected<distance_t, error_t> query_distance2(const point_t target) const noexcept {
         return view().query_distance2(target);
+    }
+
+    /**
+     * @brief Forwarding method to find the distance to the nearest accepted neighbour.
+     *
+     * @param target scalar_t array representing the query coordinates.
+     * @param accept Callable with signature bool(payload_t, const point_t&).
+     * @return The distance to the nearest accepted point, or error codes.
+     */
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_distance2_if(const point_t target, Accept&& accept) const noexcept {
+        return view().query_distance2_if(target, accept);
     }
 
     /**
@@ -194,6 +241,19 @@ public:
      */
     KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
         return view().query_knn(target, buffer);
+    }
+
+    /**
+     * @brief Forwarding method to find the k-nearest neighbours accepted by a predicate.
+     *
+     * @param target scalar_t array representing the query coordinates.
+     * @param buffer A pre-allocated span used to store and manage the max-heap of results.
+     * @param accept Callable with signature bool(payload_t, const point_t&).
+     * @return A subspan of the buffer containing the accepted results, sorted nearest-first.
+     */
+    template <class Accept>
+    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_if(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
+        return view().query_knn_if(target, buffer, accept);
     }
 
     KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
@@ -208,12 +268,27 @@ public:
         return view().query_1nn_inline(target);
     }
 
+    template <class Accept>
+    KD3_INLINE std::expected<KnnResult, error_t> query_1nn_if_inline(const point_t target, Accept&& accept) const noexcept {
+        return view().query_1nn_if_inline(target, accept);
+    }
+
     KD3_INLINE std::expected<distance_t, error_t> query_distance2_inline(const point_t target) const noexcept {
         return view().query_distance2_inline(target);
     }
 
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_distance2_if_inline(const point_t target, Accept&& accept) const noexcept {
+        return view().query_distance2_if_inline(target, accept);
+    }
+
     KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_inline(const point_t target, std::span<KnnResult> buffer) const noexcept {
         return view().query_knn_inline(target, buffer);
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_if_inline(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
+        return view().query_knn_if_inline(target, buffer, accept);
     }
 
     void set_bbox(point_t min, point_t max){
