@@ -13,7 +13,13 @@
 #include <limits>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
+
+// tree_create mutates its input, so the public C signature must be non-const.
+static_assert(std::is_same_v<decltype(&kd3_tree_create),
+                             kd3_tree_t* (*)(kd3_point_t*, std::size_t, kd3_error_t*)>,
+              "kd3_tree_create must expose a mutable points pointer");
 
 namespace {
 
@@ -191,7 +197,7 @@ TEST_CASE("C API: GLSL generation smoke") {
     kd3_glsl_config_t gc = kd3_glsl_default_config();
     CHECK(gc.D == 3);
     CHECK(gc.binding_boxes == 3);
-    CHECK(gc.has_aabb == 0);
+    CHECK(gc.has_aabb == 1);
     char* s = kd3_glsl_generate_string(&gc);
     REQUIRE(s != nullptr);
     CHECK(std::string(s).find("kd3_query_1nn") != std::string::npos);

@@ -1,3 +1,4 @@
+// Only ever needed to support some benchmarks and visualization demos.
 // Convert a LAS/LAZ file to a raw float32 XYZ .bin (12 bytes/point), capped at MAX.
 #include <LASlib/lasreader.hpp>
 #include <cstdio>

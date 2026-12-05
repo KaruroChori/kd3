@@ -1,9 +1,7 @@
 #pragma once
-/**
- * @file query.avx.hpp
- * @brief hand-rolled SIMD implementation for AVX2/AVX512
- * @copyright Copyright (c) 2026
- */
+/// @file query.avx.hpp
+/// @brief hand-rolled SIMD implementation for AVX2/AVX512
+/// @copyright Copyright (c) 2026
 
 #include <cstddef>
 #include <cstdint>
@@ -148,8 +146,8 @@ struct TopK16 {
 }  // namespace simd_detail
 
 /// @brief SIMD view over a kd-tree; same storage and interface as KdTreeView.
-template <typename Limits = limits<default_scalar_t>, cfg_t _cfg = {}>
-class KdTreeViewSIMD {
+template <typename Limits, cfg_t _cfg>
+class KdTreeViewSIMD : private KdTreeView<Limits,_cfg>{
 public:
     using limits_t = Limits;
     using scalar_t = typename Limits::scalar_t;
@@ -165,16 +163,16 @@ public:
     using NodeBox = typename ScalarView::NodeBox;
     using error_t = typename ScalarView::error_t;
 
+    using ScalarView::split_vals;
+    using ScalarView::split_dims;
+    using ScalarView::buckets;
+    using ScalarView::min_root;
+    using ScalarView::max_root;
+    using ScalarView::node_boxes;
+
     constexpr static cfg_t cfg = _cfg;
 
     constexpr static std::size_t knn_topk_min = 4;
-
-    std::span<const scalar_t> split_vals;
-    std::span<const uint64_t> split_dims;
-    std::span<const LeafBucket> buckets;
-    point_t min_root;
-    point_t max_root;
-    std::span<const NodeBox> node_boxes;
 
     KdTreeViewSIMD() = default;
 
@@ -184,17 +182,20 @@ public:
                    point_t min_root,
                    point_t max_root,
                    std::span<const NodeBox> boxes = {})
-        : split_vals(vals), split_dims(dims), buckets(bks), min_root(min_root),
-          max_root(max_root), node_boxes(boxes) {}
+        : ScalarView(vals,dims,bks,min_root,max_root, boxes){}
 
     /// @brief Adopt the spans of an existing scalar view (zero-copy).
     KdTreeViewSIMD(const ScalarView& v) noexcept
-        : split_vals(v.split_vals), split_dims(v.split_dims), buckets(v.buckets),
-          min_root(v.min_root), max_root(v.max_root), node_boxes(v.node_boxes) {}
+        : ScalarView(v) {}
 
     /// @brief Scalar view over the same storage (used for fallback paths).
-    KD3_INLINE ScalarView as_scalar() const noexcept {
-        return ScalarView(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
+    KD3_INLINE const ScalarView& as_scalar() const noexcept {
+        return (const ScalarView&)*this;
+    }
+
+    /// @brief Scalar view over the same storage (used for fallback paths).
+    KD3_INLINE ScalarView& as_scalar() noexcept {
+        return (ScalarView&)*this;
     }
 
     /// @brief True when the compiled-in ISA and scalar type support the float path.
@@ -230,6 +231,9 @@ public:
         else return 8;
     }
 
+protected:
+    // Internal traversal helpers, mirroring KdTreeView's protected interface.
+
     KD3_INLINE uint16_t get_dim(size_t i) const noexcept {
         constexpr size_t dims_per_word = ScalarView::dims_per_word;
         constexpr size_t dim_bits = ScalarView::dim_bits;
@@ -252,16 +256,10 @@ public:
         return total;
     }
 
-    KD3_INLINE std::expected<KnnResult, error_t> query_1nn(const point_t target) const noexcept {
-        return query_1nn_inline(target);
-    }
-
-    /**
-     * @brief Shared 1-NN traversal used by both filtered and unfiltered queries.
-     *
-     * Filtered is the baseline; unfiltered callers pass detail::accept_all,
-     * whose checks are removed at compile time.
-     */
+    /// @brief Shared 1-NN traversal used by both filtered and unfiltered queries.
+    ///
+    /// Filtered is the baseline; unfiltered callers pass detail::accept_all,
+    /// whose checks are removed at compile time.
     template <bool WithPayload, class Accept>
     KD3_INLINE std::expected<std::conditional_t<WithPayload, KnnResult, distance_t>, error_t>
     nn1_impl_if(const point_t target, Accept&& accept) const noexcept {
@@ -270,7 +268,7 @@ public:
             return std::unexpected{error_t::NotSupported};
         if (buckets.empty()) [[unlikely]] return std::unexpected{error_t::EmptyContainer};
         if constexpr (!simd_available() && !int_simd_available())
-            return as_scalar().template nn1_impl_if<WithPayload>(target, accept);
+            return this->ScalarView::template nn1_impl_if<WithPayload>(target, accept);
         if constexpr (!WithPayload && int_simd_available()
                       && cfg.has_payload == cfg_t::has_payload_t::NONE)
             Limits::warn_integer_without_payload();
@@ -359,83 +357,18 @@ public:
         else return min_dist_sq;
     }
 
-    template <bool WithPayload>
-    KD3_INLINE std::expected<std::conditional_t<WithPayload, KnnResult, distance_t>, error_t>
-    nn1_impl(const point_t target) const noexcept {
-        return nn1_impl_if<WithPayload>(target, detail::accept_all);
-    }
-
-    KD3_INLINE std::expected<KnnResult, error_t> query_1nn_inline(const point_t target) const noexcept {
-        return nn1_impl<true>(target);
-    }
-
-    /// @brief Filtered 1-NN. The predicate is a hard filter on payload ids.
-    template <class Accept>
-    std::expected<KnnResult, error_t> query_1nn_if(const point_t target, Accept&& accept) const noexcept {
-        return query_1nn_if_inline(target, accept);
-    }
-
-    template <class Accept>
-    KD3_INLINE std::expected<KnnResult, error_t>
-    query_1nn_if_inline(const point_t target, Accept&& accept) const noexcept {
-        return nn1_impl_if<true>(target, accept);
-    }
-
-    KD3_INLINE std::expected<distance_t, error_t> query_distance2(const point_t target) const noexcept {
-        return query_distance2_inline(target);
-    }
-
-    KD3_INLINE std::expected<distance_t, error_t> query_distance2_inline(const point_t target) const noexcept {
-        return nn1_impl<false>(target);
-    }
-
-    /// @brief Distance to the nearest neighbour accepted by a predicate.
-    template <class Accept>
-    std::expected<distance_t, error_t> query_distance2_if(const point_t target, Accept&& accept) const noexcept {
-        return query_distance2_if_inline(target, accept);
-    }
-
-    template <class Accept>
-    KD3_INLINE std::expected<distance_t, error_t>
-    query_distance2_if_inline(const point_t target, Accept&& accept) const noexcept {
-        return nn1_impl_if<false>(target, accept);
-    }
-
-    KD3_INLINE std::expected<RayHit, error_t> query_ray(const point_t ro, const point_t rd,
-                                                        scalar_t max_t = Limits::INF,
-                                                        scalar_t radius = scalar_t{}) const noexcept {
-        return query_ray_inline(ro, rd, max_t, radius);
-    }
-
-    KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd,
-                                                               scalar_t max_t = Limits::INF,
-                                                               scalar_t radius = scalar_t{}) const noexcept {
-        return ray_impl<true>(ro, rd, max_t, radius);
-    }
-
-    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance(const point_t ro, const point_t rd,
-                                                                     scalar_t max_t = Limits::INF,
-                                                                     scalar_t radius = scalar_t{}) const noexcept {
-        return query_ray_distance_inline(ro, rd, max_t, radius);
-    }
-
-    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_inline(const point_t ro, const point_t rd,
-                                                                             scalar_t max_t = Limits::INF,
-                                                                             scalar_t radius = scalar_t{}) const noexcept {
-        return ray_impl<false>(ro, rd, max_t, radius);
-    }
-
-    template <bool WithIndex>
+    template <bool WithIndex, class Accept>
     KD3_INLINE std::expected<std::conditional_t<WithIndex, RayHit, distance_t>, error_t>
-    ray_impl(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF,
-             scalar_t radius = scalar_t{}) const noexcept {
-        if constexpr (WithIndex && cfg.has_payload != cfg_t::has_payload_t::INDEX)
+    ray_impl_if(const point_t ro, const point_t rd, scalar_t max_t, scalar_t radius,
+                Accept&& accept) const noexcept {
+        if constexpr ((WithIndex || !detail::accept_all_predicate<Accept>)
+                      && cfg.has_payload != cfg_t::has_payload_t::INDEX)
             return std::unexpected{error_t::NotSupported};
         if constexpr (!std::is_floating_point_v<distance_t>)
             return std::unexpected{error_t::NotSupported};
         if (buckets.empty()) [[unlikely]] return std::unexpected{error_t::EmptyContainer};
         if constexpr (!simd_available())
-            return as_scalar().template ray_impl<WithIndex>(ro, rd, max_t, radius);
+            return this->ScalarView::template ray_impl_if<WithIndex>(ro, rd, max_t, radius, accept);
 
         struct RayNode { size_t idx; scalar_t t_min; scalar_t t_max; };
         RayNode stack[cfg.max_stack_depth];
@@ -483,9 +416,12 @@ public:
 
             if (curr >= LEAF_THRESHOLD) {
                 const LeafBucket& b = buckets[curr - LEAF_THRESHOLD];
-                if constexpr (simd_available())
+                if constexpr (detail::accept_all_predicate<Accept>)
                     ray_leaf_simd<WithIndex>(b, ro, rd, inv_rd_len_sq, radius_sq, eps,
                                              best_t, best_id, hit);
+                else
+                    ray_leaf_simd_if<WithIndex>(b, ro, rd, inv_rd_len_sq, radius_sq, eps,
+                                                best_t, best_id, hit, accept);
                 continue;
             }
 
@@ -590,11 +526,6 @@ public:
         return true;
     }
 
-    KD3_INLINE std::expected<std::span<KnnResult>, error_t>
-    query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
-        return query_knn_inline(target, buffer);
-    }
-
     /// @brief True when the SIMD top-k buffer can hold the requested k.
     template <size_t W>
     constexpr static bool knn_usable(std::size_t k) noexcept {
@@ -602,17 +533,10 @@ public:
                && k <= W && cfg.has_payload == cfg_t::has_payload_t::INDEX;
     }
 
-    KD3_INLINE std::expected<std::span<KnnResult>, error_t>
-    query_knn_inline(const point_t target, std::span<KnnResult> buffer) const noexcept {
-        return knn_impl_if(target, buffer, detail::accept_all);
-    }
-
-    /**
-     * @brief Shared k-NN traversal used by both filtered and unfiltered queries.
-     *
-     * Filtered is the baseline; unfiltered callers pass detail::accept_all,
-     * whose checks are removed at compile time.
-     */
+    /// @brief Shared k-NN traversal used by both filtered and unfiltered queries.
+    ///
+    /// Filtered is the baseline; unfiltered callers pass detail::accept_all,
+    /// whose checks are removed at compile time.
     template <class Accept>
     KD3_INLINE std::expected<std::span<KnnResult>, error_t>
     knn_impl_if(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
@@ -653,9 +577,116 @@ public:
             return knn_heap_int(target, buffer, accept);
         }
         if constexpr (detail::accept_all_predicate<Accept>)
-            return as_scalar().query_knn_inline(target, buffer);
+            return this->ScalarView::query_knn_inline(target, buffer);
         else
-            return as_scalar().query_knn_if_inline(target, buffer, accept);
+            return this->ScalarView::query_knn_if_inline(target, buffer, accept);
+    }
+
+public:
+    std::expected<KnnResult, error_t> query_1nn(const point_t target) const noexcept {
+        return query_1nn_inline(target);
+    }
+
+    KD3_INLINE std::expected<KnnResult, error_t> query_1nn_inline(const point_t target) const noexcept {
+        return query_1nn_if_inline(target, detail::accept_all);
+    }
+
+    /// @brief Filtered 1-NN. The predicate is a hard filter on payload ids.
+    template <class Accept>
+    std::expected<KnnResult, error_t> query_1nn_if(const point_t target, Accept&& accept) const noexcept {
+        return query_1nn_if_inline(target, accept);
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<KnnResult, error_t>
+    query_1nn_if_inline(const point_t target, Accept&& accept) const noexcept {
+        return nn1_impl_if<true>(target, accept);
+    }
+
+    std::expected<distance_t, error_t> query_distance2(const point_t target) const noexcept {
+        return query_distance2_inline(target);
+    }
+
+    KD3_INLINE std::expected<distance_t, error_t> query_distance2_inline(const point_t target) const noexcept {
+        return query_distance2_if_inline(target, detail::accept_all);
+    }
+
+    /// @brief Distance to the nearest neighbour accepted by a predicate.
+    template <class Accept>
+    std::expected<distance_t, error_t> query_distance2_if(const point_t target, Accept&& accept) const noexcept {
+        return query_distance2_if_inline(target, accept);
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t>
+    query_distance2_if_inline(const point_t target, Accept&& accept) const noexcept {
+        return nn1_impl_if<false>(target, accept);
+    }
+
+    std::expected<RayHit, error_t> query_ray(const point_t ro, const point_t rd,
+                                                        scalar_t max_t = Limits::INF,
+                                                        scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_inline(ro, rd, max_t, radius);
+    }
+
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd,
+                                                               scalar_t max_t = Limits::INF,
+                                                               scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_if_inline(ro, rd, detail::accept_all, max_t, radius);
+    }
+
+    /// @brief Filtered ray query. The predicate is a hard filter on payload ids.
+    template <class Accept>
+    std::expected<RayHit, error_t> query_ray_if(const point_t ro, const point_t rd, Accept&& accept,
+                                                scalar_t max_t = Limits::INF,
+                                                scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<true>(ro, rd, max_t, radius, accept);
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_if_inline(const point_t ro, const point_t rd,
+                                                                  Accept&& accept,
+                                                                  scalar_t max_t = Limits::INF,
+                                                                  scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<true>(ro, rd, max_t, radius, accept);
+    }
+
+    std::expected<distance_t, error_t> query_ray_distance(const point_t ro, const point_t rd,
+                                                                     scalar_t max_t = Limits::INF,
+                                                                     scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_distance_inline(ro, rd, max_t, radius);
+    }
+
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_inline(const point_t ro, const point_t rd,
+                                                                             scalar_t max_t = Limits::INF,
+                                                                             scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_distance_if_inline(ro, rd, detail::accept_all, max_t, radius);
+    }
+
+    /// @brief Distance to the nearest accepted ray hit.
+    template <class Accept>
+    std::expected<distance_t, error_t> query_ray_distance_if(const point_t ro, const point_t rd,
+                                                             Accept&& accept,
+                                                             scalar_t max_t = Limits::INF,
+                                                             scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<false>(ro, rd, max_t, radius, accept);
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_if_inline(
+        const point_t ro, const point_t rd, Accept&& accept,
+        scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<false>(ro, rd, max_t, radius, accept);
+    }
+
+    std::expected<std::span<KnnResult>, error_t>
+    query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
+        return query_knn_inline(target, buffer);
+    }
+
+    KD3_INLINE std::expected<std::span<KnnResult>, error_t>
+    query_knn_inline(const point_t target, std::span<KnnResult> buffer) const noexcept {
+        return knn_impl_if(target, buffer, detail::accept_all);
     }
 
     /// @brief Filtered k-NN. The predicate is a hard filter on payload ids.
@@ -893,6 +924,114 @@ private:
                     hit = true;
                 }
             }
+        }
+#endif
+    }
+
+    /// @brief Filtered ray leaf: vectorized slab/point tests, predicate applied
+    /// to every candidate before it can update the closest hit.
+    template <bool WithIndex, class Accept>
+    KD3_INLINE void ray_leaf_simd_if(const LeafBucket& b, const point_t& ro, const point_t& rd,
+                                     scalar_t inv_rd_len_sq, scalar_t radius_sq, scalar_t eps,
+                                     scalar_t& best_t, payload_t& best_id, bool& hit,
+                                     Accept&& accept) const noexcept {
+#if defined(KD3_SIMD_AVX2)
+        constexpr size_t D = Limits::D;
+        constexpr size_t L = cfg.leaf_size;
+        constexpr size_t W = simd_width();
+        static_assert(W == 8 || W == 16);
+
+        alignas(64) float ts[L];
+        const float best_in = static_cast<float>(best_t);
+        size_t i = 0;
+
+        if constexpr (W == 8) {
+            __m256 vro[D], vrd[D];
+            for (size_t d = 0; d < D; ++d) {
+                vro[d] = _mm256_set1_ps(static_cast<float>(ro[d]));
+                vrd[d] = _mm256_set1_ps(static_cast<float>(rd[d]));
+            }
+            const __m256 vinv = _mm256_set1_ps(inv_rd_len_sq);
+            const __m256 vbest = _mm256_set1_ps(best_in);
+            const __m256 vzero = _mm256_setzero_ps();
+            const __m256 vrad = _mm256_set1_ps(radius_sq + eps);
+            const __m256 vinf = _mm256_set1_ps(std::numeric_limits<float>::infinity());
+            for (; i + 8 <= L; i += 8) {
+                __m256 tsum = _mm256_setzero_ps();
+                for (size_t d = 0; d < D; ++d) {
+                    const __m256 c = _mm256_loadu_ps(&b.coords[d][i]);
+                    tsum = _mm256_fmadd_ps(_mm256_sub_ps(c, vro[d]), vrd[d], tsum);
+                }
+                const __m256 t = _mm256_mul_ps(tsum, vinv);
+                __m256 ds = _mm256_setzero_ps();
+                for (size_t d = 0; d < D; ++d) {
+                    const __m256 px = _mm256_fmadd_ps(t, vrd[d], vro[d]);
+                    const __m256 diff = _mm256_sub_ps(_mm256_loadu_ps(&b.coords[d][i]), px);
+                    ds = _mm256_fmadd_ps(diff, diff, ds);
+                }
+                __m256 m = _mm256_and_ps(_mm256_cmp_ps(t, vzero, _CMP_GE_OS),
+                                         _mm256_cmp_ps(t, vbest, _CMP_LT_OS));
+                m = _mm256_and_ps(m, _mm256_cmp_ps(ds, vrad, _CMP_LE_OS));
+                _mm256_storeu_ps(&ts[i], _mm256_blendv_ps(vinf, t, m));
+            }
+        }
+#if defined(KD3_SIMD_AVX512)
+        else if constexpr (W == 16) {
+            __m512 vro[D], vrd[D];
+            for (size_t d = 0; d < D; ++d) {
+                vro[d] = _mm512_set1_ps(static_cast<float>(ro[d]));
+                vrd[d] = _mm512_set1_ps(static_cast<float>(rd[d]));
+            }
+            const __m512 vinv = _mm512_set1_ps(inv_rd_len_sq);
+            const __m512 vbest = _mm512_set1_ps(best_in);
+            const __m512 vzero = _mm512_setzero_ps();
+            const __m512 vrad = _mm512_set1_ps(radius_sq + eps);
+            const __m512 vinf = _mm512_set1_ps(std::numeric_limits<float>::infinity());
+            for (; i + 16 <= L; i += 16) {
+                __m512 tsum = _mm512_setzero_ps();
+                for (size_t d = 0; d < D; ++d) {
+                    const __m512 c = _mm512_loadu_ps(&b.coords[d][i]);
+                    tsum = _mm512_fmadd_ps(_mm512_sub_ps(c, vro[d]), vrd[d], tsum);
+                }
+                const __m512 t = _mm512_mul_ps(tsum, vinv);
+                __m512 ds = _mm512_setzero_ps();
+                for (size_t d = 0; d < D; ++d) {
+                    const __m512 px = _mm512_fmadd_ps(t, vrd[d], vro[d]);
+                    const __m512 diff = _mm512_sub_ps(_mm512_loadu_ps(&b.coords[d][i]), px);
+                    ds = _mm512_fmadd_ps(diff, diff, ds);
+                }
+                const __mmask16 m = _mm512_cmp_ps_mask(t, vzero, _CMP_GE_OS)
+                                  & _mm512_cmp_ps_mask(t, vbest, _CMP_LT_OS)
+                                  & _mm512_cmp_ps_mask(ds, vrad, _CMP_LE_OS);
+                _mm512_storeu_ps(&ts[i], _mm512_mask_blend_ps(m, vinf, t));
+            }
+        }
+#endif
+
+        for (; i < L; ++i) {
+            float t_num = 0.0f;
+            for (size_t d = 0; d < D; ++d)
+                t_num += (static_cast<float>(b.coords[d][i]) - ro[d]) * rd[d];
+            const float t = t_num * inv_rd_len_sq;
+            float dist_sq = 0.0f;
+            for (size_t d = 0; d < D; ++d) {
+                const float px = ro[d] + t * rd[d];
+                const float diff = static_cast<float>(b.coords[d][i]) - px;
+                dist_sq += diff * diff;
+            }
+            ts[i] = (t >= 0.0f && t < best_t && dist_sq <= radius_sq + eps)
+                        ? t
+                        : std::numeric_limits<float>::infinity();
+        }
+
+        for (size_t j = 0; j < L; ++j) {
+            if (!(ts[j] < best_t)) continue;
+            const payload_t id = b.ids[j];
+            if (id == Limits::INF_IDX) continue;
+            if (!accept(id, ro, rd)) continue;
+            best_t = static_cast<scalar_t>(ts[j]);
+            if constexpr (WithIndex) best_id = id;
+            hit = true;
         }
 #endif
     }

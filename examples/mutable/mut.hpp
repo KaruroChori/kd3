@@ -1,15 +1,13 @@
 #pragma once
-/**
- * @file mut.hpp
- * @brief Mutable, compaction-based wrapper over immutable kd3 trees (kd3-mut).
- *
- * Not owning and vector-free: the caller provides every buffer. The wrapper
- * keeps a rebuild workspace of points, a tombstone bitset, a delta tail, and
- * rebuilds a KdTreeView into caller storage via kd3::build_into when the
- * configured thresholds are exceeded.
- *
- * @copyright Copyright (c) 2026
- */
+/// @file mut.hpp
+/// @brief Mutable, compaction-based wrapper over immutable kd3 trees (kd3-mut).
+///
+/// Not owning and vector-free: the caller provides every buffer. The wrapper
+/// keeps a rebuild workspace of points, a tombstone bitset, a delta tail, and
+/// rebuilds a KdTreeView into caller storage via kd3::build_into when the
+/// configured thresholds are exceeded.
+///
+/// @copyright Copyright (c) 2026
 
 #include <kd3/build.hpp>
 
@@ -27,15 +25,24 @@ namespace kd3::mut {
 struct mcfg_t {
     float tombstone_fraction = 0.10f;
     float buffer_fraction    = 0.10f;
+    /// Rebuild the optional delta tree once this many unindexed delta points
+    /// have accumulated.
+    std::size_t delta_tree_threshold = 512;
 };
 
-/**
- * @brief Mutable view over immutable kd3 storage.
- *
- * `points[0, tree_len)` is covered by the current tree (and may contain dead
- * entries), `points[tree_len, n)` is the delta. Compaction drops dead entries
- * in place and rebuilds the tree.
- */
+/// @brief Mutable view over immutable kd3 storage.
+///
+/// `points[0, tree_len)` is covered by the current tree (and may contain dead
+/// entries), `points[tree_len, n)` is the delta. Compaction drops dead entries
+/// in place and rebuilds the tree.
+///
+/// Queries use the filtered kNN path with the tombstone bitset, so tombstones
+/// are skipped without over-querying the tree. The compaction policy can be
+/// changed at runtime with set_policy().
+///
+/// Concurrent readers are supported when each thread supplies its own scratch
+/// buffer via query_knn(target, out, scratch). Mutations still require external
+/// synchronization.
 template <class Limits = limits<default_scalar_t>, cfg_t Cfg = {}, mcfg_t MCfg = {}>
 class MutableKdTreeView {
 public:
@@ -65,7 +72,14 @@ public:
         std::span<uint64_t> dims;
         std::span<LeafBucket> buckets;
         std::span<NodeBox> boxes;
-        std::span<KnnResult> scratch;  ///< capacity >= k + max tombstones in tree
+        /// Capacity >= k, or >= 2*k when the optional delta tree is enabled.
+        std::span<KnnResult> scratch;
+
+        // Optional delta-tree storage. Leave empty to keep the linear delta scan.
+        std::span<scalar_t> delta_vals;
+        std::span<uint64_t> delta_dims;
+        std::span<LeafBucket> delta_buckets;
+        std::span<NodeBox> delta_boxes;
     };
 
     // ---- helpers to size the caller buffers for `n` points ----
@@ -85,12 +99,17 @@ public:
 
 private:
     Storage s_{};
+    mcfg_t mcfg_ = MCfg;            // runtime compaction policy
     std::size_t n_ = 0;             // points currently stored in `points`
     std::size_t tree_len_ = 0;      // prefix covered by `tree_`
     std::size_t dead_in_tree_ = 0;  // tombstoned points within [0, tree_len_)
+    std::size_t dead_in_delta_ = 0; // tombstoned points within the indexed delta
     payload_t next_id_ = 0;
     std::size_t compactions_ = 0;
+    std::size_t delta_builds_ = 0;
     View tree_{};
+    View delta_tree_{};
+    std::size_t delta_indexed_ = 0; // delta points covered by delta_tree_
 
     KD3_INLINE bool is_dead(payload_t id) const noexcept {
         return (s_.dead[id >> 6] >> (id & 63)) & 1u;
@@ -100,14 +119,69 @@ private:
     }
     std::size_t id_capacity() const noexcept { return s_.dead.size() * 64; }
 
+    bool delta_tree_enabled() const noexcept { return !s_.delta_buckets.empty(); }
+    std::size_t delta_len() const noexcept { return n_ - tree_len_; }
+
+    void drop_dead_delta() noexcept {
+        std::size_t w = 0;
+        for (std::size_t r = tree_len_; r < n_; ++r) {
+            if (!is_dead(s_.points[r].payload_id)) {
+                if (w != r - tree_len_) s_.points[tree_len_ + w] = s_.points[r];
+                ++w;
+            }
+        }
+        n_ = tree_len_ + w;
+        dead_in_delta_ = 0;
+    }
+
+    std::expected<void, error_t> rebuild_delta_tree() noexcept {
+        delta_tree_ = View{};
+        delta_indexed_ = 0;
+        if (!delta_tree_enabled()) return {};
+        const std::size_t len = delta_len();
+        if (len == 0) return {};
+        for (auto& d : s_.delta_dims) d = 0;
+        BuildTarget<Limits, Cfg> target{s_.delta_vals, s_.delta_dims, s_.delta_buckets,
+                                        s_.delta_boxes};
+        auto res = build_into<Limits, Cfg>(s_.points.subspan(tree_len_, len), target);
+        if (!res) return std::unexpected(res.error());
+        delta_tree_ = *res;
+        delta_indexed_ = len;
+        ++delta_builds_;
+        return {};
+    }
+
+    std::expected<void, error_t> maybe_rebuild_delta() noexcept {
+        if (!delta_tree_enabled()) return {};
+        const std::size_t len = delta_len();
+        const std::size_t tail = len - delta_indexed_;
+        if (delta_indexed_ > 0 && tail < mcfg_.delta_tree_threshold) return {};
+        if (delta_indexed_ == 0 && len < mcfg_.delta_tree_threshold) return {};
+        if (dead_in_delta_ > 0) {
+            drop_dead_delta();
+            delta_tree_ = View{};
+            delta_indexed_ = 0;
+        }
+        return rebuild_delta_tree();
+    }
+
+    std::expected<void, error_t> compact_delta() noexcept {
+        if (dead_in_delta_ == 0 && delta_indexed_ > 0) return {};
+        drop_dead_delta();
+        delta_tree_ = View{};
+        delta_indexed_ = 0;
+        if (delta_len() >= mcfg_.delta_tree_threshold) return rebuild_delta_tree();
+        return {};
+    }
+
     bool should_compact() const noexcept {
         const std::size_t delta = n_ - tree_len_;
         const bool by_buffer =
             s_.points.size() > 0 &&
-            static_cast<float>(delta) >= mcfg.buffer_fraction * static_cast<float>(s_.points.size());
+            static_cast<float>(delta) >= mcfg_.buffer_fraction * static_cast<float>(s_.points.size());
         const bool by_tomb =
             tree_len_ > 0 &&
-            static_cast<float>(dead_in_tree_) >= mcfg.tombstone_fraction * static_cast<float>(tree_len_);
+            static_cast<float>(dead_in_tree_) >= mcfg_.tombstone_fraction * static_cast<float>(tree_len_);
         return by_buffer || by_tomb;
     }
 
@@ -121,23 +195,68 @@ private:
     }
 
 public:
-    static std::expected<MutableKdTreeView, error_t> create(Storage s) noexcept {
+    static std::expected<MutableKdTreeView, error_t> create(
+        Storage s, mcfg_t cfg = MCfg) noexcept {
         MutableKdTreeView m;
         m.s_ = s;
+        m.mcfg_ = cfg;
         m.tree_ = View{};
         return m;
     }
 
+    /// @brief Build the initial main tree in one bulk operation.
+    ///
+    /// Points receive stable ids 0..n-1, matching the input order. The caller
+    /// storage must be sized for at least `points.size()` points.
+    static std::expected<MutableKdTreeView, error_t>
+    create_bulk(Storage s, std::span<const point_t> points,
+                mcfg_t cfg = MCfg) noexcept {
+        MutableKdTreeView m;
+        m.s_ = s;
+        m.mcfg_ = cfg;
+        m.tree_ = View{};
+        std::fill(m.s_.dead.begin(), m.s_.dead.end(), 0);
+
+        const std::size_t n = points.size();
+        if (n > s.points.size() || n > m.id_capacity())
+            return std::unexpected(error_t::InsufficientStorage);
+
+        for (std::size_t i = 0; i < n; ++i)
+            m.s_.points[i] = FatPoint{points[i], static_cast<payload_t>(i)};
+
+        m.n_ = n;
+        m.tree_len_ = n;
+        m.dead_in_tree_ = 0;
+        m.dead_in_delta_ = 0;
+        m.next_id_ = static_cast<payload_t>(n);
+        m.compactions_ = 0;
+        m.delta_builds_ = 0;
+        m.delta_tree_ = View{};
+        m.delta_indexed_ = 0;
+
+        if (n == 0) return m;
+
+        for (auto& d : m.s_.dims) d = 0;
+        BuildTarget<Limits, Cfg> target{m.s_.vals, m.s_.dims, m.s_.buckets, m.s_.boxes};
+        auto res = build_into<Limits, Cfg>(m.s_.points.first(n), target);
+        if (!res) return std::unexpected(res.error());
+        m.tree_ = *res;
+        return m;
+    }
+
+    /// @brief Change the compaction policy at runtime.
+    void set_policy(mcfg_t cfg) noexcept { mcfg_ = cfg; }
+    mcfg_t policy() const noexcept { return mcfg_; }
+
     /// @brief Number of live points.
     std::size_t size() const noexcept {
-        return (tree_len_ - dead_in_tree_) + (n_ - tree_len_);
+        return (tree_len_ - dead_in_tree_) + (n_ - tree_len_ - dead_in_delta_);
     }
     std::size_t compactions() const noexcept { return compactions_; }
+    std::size_t delta_builds() const noexcept { return delta_builds_; }
     View view() const noexcept { return tree_; }
 
-    /**
-     * @brief Append a new point. Returns its stable id.
-     */
+    /// @brief Append a new point. Returns its stable id.
     std::expected<payload_t, error_t> insert(const point_t& p) noexcept {
         if (next_id_ >= static_cast<payload_t>(id_capacity()))
             return std::unexpected(error_t::InsufficientStorage);
@@ -152,32 +271,50 @@ public:
         }
         const payload_t id = next_id_++;
         s_.points[n_++] = FatPoint{p, id};
+        if (delta_tree_enabled()) {
+            auto r = maybe_rebuild_delta();
+            if (!r) {
+                --n_;
+                return std::unexpected(r.error());
+            }
+        }
         return id;
     }
 
-    /**
-     * @brief Mark a point as deleted. Returns false if it was not live.
-     */
+    /// @brief Mark a point as deleted. Returns false if it was not live.
     bool erase(payload_t id) noexcept {
         if (id >= next_id_ || is_dead(id)) return false;
         mark_dead(id);
         bool in_delta = false;
         for (std::size_t i = tree_len_; i < n_; ++i) {
-            if (s_.points[i].payload_id == id) {
+            if (s_.points[i].payload_id != id) continue;
+            in_delta = true;
+            if (i < tree_len_ + delta_indexed_) {
+                // Indexed delta point: the filtered delta tree skips it.
+                // Keep it in place and reclaim it with compact_delta().
+                ++dead_in_delta_;
+            } else {
+                // Unindexed tail: swap-remove without touching the indexed block.
                 s_.points[i] = s_.points[n_ - 1];
                 --n_;
-                in_delta = true;
-                break;
+            }
+            break;
+        }
+        if (!in_delta) {
+            ++dead_in_tree_;
+        } else if (dead_in_delta_ > 0) {
+            const std::size_t len = delta_len();
+            if (len > 0 &&
+                static_cast<float>(dead_in_delta_) >=
+                    mcfg_.tombstone_fraction * static_cast<float>(len)) {
+                static_cast<void>(compact_delta());
             }
         }
-        if (!in_delta) ++dead_in_tree_;
         if (should_compact()) static_cast<void>(compact());
         return true;
     }
 
-    /**
-     * @brief Drop dead points and rebuild the tree in place.
-     */
+    /// @brief Drop dead points and rebuild the tree in place.
     std::expected<void, error_t> compact() noexcept {
         std::size_t w = 0;
         for (std::size_t r = 0; r < n_; ++r) {
@@ -189,6 +326,9 @@ public:
         n_ = w;
         tree_len_ = w;
         dead_in_tree_ = 0;
+        dead_in_delta_ = 0;
+        delta_tree_ = View{};
+        delta_indexed_ = 0;
         ++compactions_;
         if (n_ == 0) {
             tree_ = View{};
@@ -209,12 +349,11 @@ public:
         return {};
     }
 
-    /**
-     * @brief Exact k-nearest over (live tree points) union (delta).
-     * @param out Caller buffer; its size is k.
-     */
+    /// @brief Exact k-nearest over (live tree points) union (delta).
+    /// @param out Caller buffer; its size is k.
     std::expected<std::span<KnnResult>, error_t>
-    query_knn(const point_t& target, std::span<KnnResult> out) const noexcept {
+    query_knn(const point_t& target, std::span<KnnResult> out,
+              std::span<KnnResult> scratch) const noexcept {
         if (out.empty()) return out;
         const std::size_t k = out.size();
         std::size_t heap = 0;
@@ -229,32 +368,57 @@ public:
             }
         };
 
-        for (std::size_t i = tree_len_; i < n_; ++i) {
+        const bool use_delta_tree = delta_indexed_ > 0 && scratch.size() >= 2 * k;
+        const std::size_t scan_start =
+            use_delta_tree ? tree_len_ + delta_indexed_ : tree_len_;
+
+        for (std::size_t i = scan_start; i < n_; ++i) {
             const auto& fp = s_.points[i];
             if (is_dead(fp.payload_id)) continue;
             push(dist2(target, fp.coords), fp.payload_id);
         }
 
-        if (tree_len_ > 0 && !s_.scratch.empty()) {
-            std::size_t m = k + dead_in_tree_;
-            if (m > tree_len_) m = tree_len_;
-            if (m > s_.scratch.size()) m = s_.scratch.size();
-            auto res = tree_.query_knn(target, s_.scratch.first(m));
+        if (tree_len_ > 0 && !scratch.empty()) {
+            const std::size_t tree_k = std::min(k, scratch.size());
+            auto accept = [this](payload_t id, const point_t&) {
+                return !is_dead(id);
+            };
+            auto res = tree_.query_knn_if(target, scratch.first(tree_k), accept);
             if (res)
-                for (const auto& r : *res)
-                    if (!is_dead(r.payload_id)) push(r.dist_sq, r.payload_id);
+                for (const auto& r : *res) push(r.dist_sq, r.payload_id);
+        }
+
+        if (use_delta_tree) {
+            auto accept = [this](payload_t id, const point_t&) {
+                return !is_dead(id);
+            };
+            auto res = delta_tree_.query_knn_if(target, scratch.subspan(k, k), accept);
+            if (res)
+                for (const auto& r : *res) push(r.dist_sq, r.payload_id);
         }
 
         std::sort_heap(out.begin(), out.begin() + heap);
         return out.first(heap);
     }
 
-    std::expected<KnnResult, error_t> query_1nn(const point_t& target) const noexcept {
+    /// @brief Query using the storage-owned scratch buffer.
+    std::expected<std::span<KnnResult>, error_t>
+    query_knn(const point_t& target, std::span<KnnResult> out) const noexcept {
+        return query_knn(target, out, s_.scratch);
+    }
+
+    /// @brief Query with a caller-provided scratch buffer for concurrent readers.
+    std::expected<KnnResult, error_t>
+    query_1nn(const point_t& target, std::span<KnnResult> scratch) const noexcept {
         KnnResult one{};
-        auto r = query_knn(target, std::span<KnnResult>(&one, 1));
+        auto r = query_knn(target, std::span<KnnResult>(&one, 1), scratch);
         if (!r) return std::unexpected(r.error());
         if (r->empty()) return std::unexpected(error_t::EmptyContainer);
         return (*r)[0];
+    }
+
+    std::expected<KnnResult, error_t> query_1nn(const point_t& target) const noexcept {
+        return query_1nn(target, s_.scratch);
     }
 };
 

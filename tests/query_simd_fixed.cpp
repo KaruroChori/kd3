@@ -206,14 +206,14 @@ using I32x3 = kd3::limits<std::int32_t, 3, std::int64_t, std::uint32_t>;
 
 TEST_CASE("fixed: int16 3D 1-NN/distance2/k-NN match brute force (plane + aabb)") {
     for (std::size_t n : {1u, 5u, 40u, 1000u}) {
-        run_case<I16x3, {.leaf_size = 16}>(1u + static_cast<std::uint32_t>(n), n, 20, 8);
+        run_case<I16x3, {.leaf_size = 16, .has_aabb = false}>(1u + static_cast<std::uint32_t>(n), n, 20, 8);
         run_case<I16x3, {.leaf_size = 16, .has_aabb = true}>(2u + static_cast<std::uint32_t>(n), n, 20, 8);
-        run_case<I16x3, {.leaf_size = 8}>(3u + static_cast<std::uint32_t>(n), n, 20, 4);
+        run_case<I16x3, {.leaf_size = 8, .has_aabb = false}>(3u + static_cast<std::uint32_t>(n), n, 20, 4);
     }
 }
 
 TEST_CASE("fixed: k larger than n returns exactly n results") {
-    run_case<I16x3, {.leaf_size = 8}>(77u, 3, 20, 10);
+    run_case<I16x3, {.leaf_size = 8, .has_aabb = false}>(77u, 3, 20, 10);
     run_case<I16x3, {.leaf_size = 8, .has_aabb = true}>(78u, 5, 20, 32);
 }
 
@@ -227,7 +227,7 @@ TEST_CASE("fixed: int16 2D") {
 }
 
 TEST_CASE("fixed: filtered 1-NN and k-NN match brute force") {
-    run_filtered_case<I16x3, {.leaf_size = 16}>(101u, 500, 20, 8);
+    run_filtered_case<I16x3, {.leaf_size = 16, .has_aabb = false}>(101u, 500, 20, 8);
     run_filtered_case<I16x3, {.leaf_size = 8, .has_aabb = true}>(102u, 300, 20, 4);
     run_filtered_case<I8x3, {.leaf_size = 16, .has_aabb = true}>(103u, 500, 20, 6);
 }

@@ -1,12 +1,10 @@
 #pragma once 
-/**
- * @file kd3.hpp
- * @author karurochari
- * @brief Main header file for a vec3 kd-tree, usually you want to use this.
- * @date 2026-05-04
- * 
- * @copyright Copyright (c) 2026
- */
+///@file kd3.hpp
+///@author karurochari
+///@brief Main header file for a kd-tree, usually the one you want to use if not on embedded devices
+///@date 2026-05-04
+///
+///@copyright Copyright (c) 2026
 
 #include <span>
 #include <vector>
@@ -53,20 +51,15 @@ struct no_init_allocator {
 
 }  // namespace detail
 
-// ---------------------------------------------------------
-// OWNING CONTAINER (Handles Allocations / Builder)
-// ---------------------------------------------------------
 
-/**
- * @brief Owning kd-tree container that handles memory allocation and building.
- * 
- * Can be implicitly converted to a KdTreeView to perform queries.
- * 
- */
+/// @brief Owning kd-tree container that handles memory allocation and building.
+/// 
+/// Can be implicitly converted to a KdTreeView to perform queries.
 template <typename Limits=limits<default_scalar_t>, cfg_t _cfg = {}>
 class KdTree {
 public:
     constexpr static cfg_t cfg = _cfg;
+    static_assert(detail::valid_cfg<_cfg, Limits>);
 
     using limits_t = Limits;
     using scalar_t = Limits::scalar_t;
@@ -107,14 +100,12 @@ private:
     }
 
 public:
-    /**
-     * @brief Builds a kd-tree from a mutable span of points.
-     * 
-     * Note: The input span will be mutated (partially sorted) during construction.
-     * 
-     * @param temp_pts Mutable span of points to build the tree from.
-     * @return std::expected<KdTree, error_t> The built tree, or error_t::EmptyInput if the input was empty.
-     */
+    /// @brief Builds a kd-tree from a mutable span of points.
+    /// 
+    /// Note: The input span will be mutated (partially sorted) during construction.
+    /// 
+    /// @param temp_pts Mutable span of points to build the tree from.
+    /// @return std::expected<KdTree, error_t> The built tree, or error_t::EmptyInput if the input was empty.
     static std::expected<KdTree, error_t> build(std::span<FatPoint> temp_pts) {
         if (temp_pts.empty()) return std::unexpected(error_t::EmptyInput);
         const size_t B = (temp_pts.size() + cfg.leaf_size - 1) / cfg.leaf_size;
@@ -130,166 +121,272 @@ public:
         return KdTree(std::move(vals), std::move(dims), std::move(buckets), std::move(boxes));
     }
 
-    /**
-     * @brief Extracts the non-owning view capable of device offload.
-     * 
-     * @return KdTreeView The view of this tree after building.
-     */
+    /// @brief Extracts the non-owning view capable of device offload.
+    /// 
+    /// @return KdTreeView The view of this tree after building.
     view_t view() const noexcept {
         return view_t(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
     }
 
 #if defined(KD3_USE_SIMD_QUERY) && defined(KD3_SIMD_QUERY_AVAILABLE)
-    /**
-     * @brief Extracts the non-owning scalar view of this tree.
-     */
+    /// @brief Extracts the non-owning scalar view of this tree.
     KdTreeView<Limits, cfg> view_scalar() const noexcept {
         return KdTreeView<Limits, cfg>(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
     }
 
-    /**
-     * @brief Extracts the non-owning SIMD view of this tree.
-     */
+    /// @brief Extracts the non-owning SIMD view of this tree.
     KdTreeViewSIMD<Limits, cfg> view_simd() const noexcept {
         return KdTreeViewSIMD<Limits, cfg>(split_vals, split_dims, buckets, min_root, max_root, node_boxes);
     }
 #endif
 
-    /**
-     * @brief Implicit conversion to view.
-     */
+    /// @brief Implicit conversion to view.
     operator view_t() const noexcept {
         return view();
     }
 
-    /**
-     * @brief Forwarding method to find the closest intersection between a ray and points in the Kd-Tree.
-     * 
-     * @param ro scalar_t array representing the ray origin.
-     * @param rd scalar_t array representing the ray direction.
-     * @param max_t The maximum traversal distance along the ray.
-     * @param radius Optional. Represents the mathematical thickness of the ray (Cylinder query).
-     * @return The closest point hit, or error codes.
-     */
+    /// @name Query forwarding
+    ///
+    /// Thin forwarding wrappers around the query interface documented in
+    /// `KdTreeView` (`query.hpp`). Every query family provides the same four
+    /// forms: `query_X`, `query_X_if`, `query_X_inline`, and
+    /// `query_X_if_inline`.
+    /// @{
+
+    /// @brief Forwarding wrapper for `query_ray`.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`) because the hit
+    /// includes the payload id.
+    ///
+    /// @note `rd` must be unit length for `t` and `max_t` to be Euclidean
+    /// distances. For non-unit directions they are ray-parameter values.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction (unit length for distance semantics).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query), in world units.
+    /// @return The closest hit (ray parameter and payload id), or error.
     KD3_INLINE std::expected<RayHit, error_t> query_ray(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
         return view().query_ray(ro, rd, max_t, radius);
     }
 
-    /**
-     * @brief Forwarding method to find the closest intersection distance between a ray and points in the Kd-Tree.
-     * 
-     * @param ro scalar_t array representing the ray origin.
-     * @param rd scalar_t array representing the ray direction.
-     * @param max_t The maximum traversal distance along the ray.
-     * @param radius Optional. Represents the mathematical thickness of the ray (Cylinder query).
-     * @return The distance to the closest point hit, or error codes.
-     */
+    /// @brief Forwarding wrapper for `query_ray_if`.
+    ///
+    /// The predicate is a hard filter evaluated per candidate point.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return The closest accepted hit, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_if(const point_t ro, const point_t rd, Accept&& accept, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
+        return view().query_ray_if(ro, rd, accept, max_t, radius);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_ray`.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return The closest hit, or error.
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
+        return view().query_ray_inline(ro, rd, max_t, radius);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_ray_if`.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return The closest accepted hit, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_if_inline(const point_t ro, const point_t rd, Accept&& accept, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
+        return view().query_ray_if_inline(ro, rd, accept, max_t, radius);
+    }
+
+    /// @brief Forwarding wrapper for `query_ray_distance`.
+    ///
+    /// @note `rd` must be unit length for the returned value and `max_t` to be
+    /// Euclidean distances. For non-unit directions they are ray-parameter values.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction (unit length for distance semantics).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query), in world units.
+    /// @return Distance along the ray to the closest hit, or error.
     KD3_INLINE std::expected<distance_t, error_t> query_ray_distance(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
         return view().query_ray_distance(ro, rd, max_t, radius);
     }
 
-    /**
-     * @brief Forwarding method to find the single nearest neighbor (1-NN) for a given target.
-     * 
-     * @param target scalar_t array representing the query coordinates.
-     * @return The closest point found, or error codes.
-     */
+    /// @brief Forwarding wrapper for `query_ray_distance_if`.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`).
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return Distance to the closest accepted hit, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_if(const point_t ro, const point_t rd, Accept&& accept, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
+        return view().query_ray_distance_if(ro, rd, accept, max_t, radius);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_ray_distance`.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return Distance to the closest hit, or error.
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_inline(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
+        return view().query_ray_distance_inline(ro, rd, max_t, radius);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_ray_distance_if`.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return Distance to the closest accepted hit, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_if_inline(const point_t ro, const point_t rd, Accept&& accept, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
+        return view().query_ray_distance_if_inline(ro, rd, accept, max_t, radius);
+    }
+
+    /// @brief Forwarding wrapper for `query_1nn`.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`) because the result
+    /// includes the payload id.
+    ///
+    /// @param target Query coordinates.
+    /// @return The closest point (squared distance and payload id), or error.
     KD3_INLINE std::expected<KnnResult, error_t> query_1nn(const point_t target) const noexcept {
         return view().query_1nn(target);
     }
 
-    /**
-     * @brief Forwarding method to find the nearest neighbour accepted by a predicate.
-     *
-     * @param target scalar_t array representing the query coordinates.
-     * @param accept Callable with signature bool(payload_t, const point_t&).
-     * @return The nearest accepted point, or error codes.
-     */
+    /// @brief Forwarding wrapper for `query_1nn_if`.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return The nearest accepted point, or error.
     template <class Accept>
     KD3_INLINE std::expected<KnnResult, error_t> query_1nn_if(const point_t target, Accept&& accept) const noexcept {
         return view().query_1nn_if(target, accept);
     }
 
-    /**
-     * @brief Forwarding method to find the distance (squared) from the nearest neighbor (1-NN) of a given target.
-     * 
-     * @param target scalar_t array representing the query coordinates.
-     * @return The closest point found, or error codes.
-     */
-    KD3_INLINE std::expected<distance_t, error_t> query_distance2(const point_t target) const noexcept {
-        return view().query_distance2(target);
-    }
-
-    /**
-     * @brief Forwarding method to find the distance to the nearest accepted neighbour.
-     *
-     * @param target scalar_t array representing the query coordinates.
-     * @param accept Callable with signature bool(payload_t, const point_t&).
-     * @return The distance to the nearest accepted point, or error codes.
-     */
-    template <class Accept>
-    KD3_INLINE std::expected<distance_t, error_t> query_distance2_if(const point_t target, Accept&& accept) const noexcept {
-        return view().query_distance2_if(target, accept);
-    }
-
-    /**
-     * @brief Forwarding method to find the k-nearest neighbors (k-NN) for a given target.
-     * 
-     * @param target scalar_t array representing the query coordinates.
-     * @param buffer A pre-allocated span used to store and manage the max-heap of results. 
-     * @return A subspan of the buffer containing the found results, sorted from nearest to furthest. Or error codes.
-     */
-    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
-        return view().query_knn(target, buffer);
-    }
-
-    /**
-     * @brief Forwarding method to find the k-nearest neighbours accepted by a predicate.
-     *
-     * @param target scalar_t array representing the query coordinates.
-     * @param buffer A pre-allocated span used to store and manage the max-heap of results.
-     * @param accept Callable with signature bool(payload_t, const point_t&).
-     * @return A subspan of the buffer containing the accepted results, sorted nearest-first.
-     */
-    template <class Accept>
-    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_if(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
-        return view().query_knn_if(target, buffer, accept);
-    }
-
-    KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
-        return view().query_ray_inline(ro, rd, max_t, radius);
-    }
-
-    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_inline(const point_t ro, const point_t rd, scalar_t max_t=Limits::INF, scalar_t radius={}) const noexcept {
-        return view().query_ray_distance_inline(ro, rd, max_t, radius);
-    }
-
+    /// @brief Force-inlined forwarding wrapper for `query_1nn`.
+    ///
+    /// @param target Query coordinates.
+    /// @return The closest point (squared distance and payload id), or error.
     KD3_INLINE std::expected<KnnResult, error_t> query_1nn_inline(const point_t target) const noexcept {
         return view().query_1nn_inline(target);
     }
 
+    /// @brief Force-inlined forwarding wrapper for `query_1nn_if`.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return The nearest accepted point, or error.
     template <class Accept>
     KD3_INLINE std::expected<KnnResult, error_t> query_1nn_if_inline(const point_t target, Accept&& accept) const noexcept {
         return view().query_1nn_if_inline(target, accept);
     }
 
+    /// @brief Forwarding wrapper for `query_distance2`.
+    ///
+    /// This is the 1-NN traversal without payload/id tracking.
+    ///
+    /// @param target Query coordinates.
+    /// @return Squared distance to the closest point, or error.
+    KD3_INLINE std::expected<distance_t, error_t> query_distance2(const point_t target) const noexcept {
+        return view().query_distance2(target);
+    }
+
+    /// @brief Forwarding wrapper for `query_distance2_if`.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`).
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return Squared distance to the nearest accepted point, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_distance2_if(const point_t target, Accept&& accept) const noexcept {
+        return view().query_distance2_if(target, accept);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_distance2`.
+    ///
+    /// @param target Query coordinates.
+    /// @return Squared distance to the closest point, or error.
     KD3_INLINE std::expected<distance_t, error_t> query_distance2_inline(const point_t target) const noexcept {
         return view().query_distance2_inline(target);
     }
 
+    /// @brief Force-inlined forwarding wrapper for `query_distance2_if`.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return Squared distance to the nearest accepted point, or error.
     template <class Accept>
     KD3_INLINE std::expected<distance_t, error_t> query_distance2_if_inline(const point_t target, Accept&& accept) const noexcept {
         return view().query_distance2_if_inline(target, accept);
     }
 
+    /// @brief Forwarding wrapper for `query_knn`.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`) because results
+    /// include payload ids.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @return A subspan of the buffer with the found results, sorted
+    ///         nearest-first, or error.
+    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
+        return view().query_knn(target, buffer);
+    }
+
+    /// @brief Forwarding wrapper for `query_knn_if`.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return A subspan of the accepted results, sorted nearest-first, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_if(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
+        return view().query_knn_if(target, buffer, accept);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_knn`.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @return A subspan of the buffer with the found results, sorted
+    ///         nearest-first, or error.
     KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_inline(const point_t target, std::span<KnnResult> buffer) const noexcept {
         return view().query_knn_inline(target, buffer);
     }
 
+    /// @brief Force-inlined forwarding wrapper for `query_knn_if`.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return A subspan of the accepted results, sorted nearest-first, or error.
     template <class Accept>
     KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_if_inline(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
         return view().query_knn_if_inline(target, buffer, accept);
     }
+
+    /// @}
 
     void set_bbox(point_t min, point_t max){
         min_root = min;

@@ -10,11 +10,6 @@
 --!                      Tech Large Geometric Models Archive
 --!   - cities         : GeoNames (CC-BY 4.0), converted from TSV to lon-lat-elev XYZ
 --!   - autzen         : PDAL sample LiDAR scan (LASzip-compressed)
---!
---! All logic lives inside on_run: xmake sandboxes each script scope differently,
---! and only there are the os/net/archive APIs guaranteed to be bound correctly.
---! Deliberately avoids post-5.1 syntax (goto, integer division, ...) for
---! compatibility with older embedded Lua runtimes.
 
 local datasets_root = path.join(os.projectdir(), "datasets")
 local tmp_root = path.join(datasets_root, ".tmp")
@@ -24,8 +19,6 @@ local manifest = {
     {
         name = "bunny",
         urls = {
-            -- Georgia Tech mirror first: graphics.stanford.edu is unreachable from
-            -- some networks, and this copy is already just the reconstruction.
             {url = "https://sites.cc.gatech.edu/data_files/large_models/bunny.ply.gz",
              keep = "bunny.ply"},
             {url = "https://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz",

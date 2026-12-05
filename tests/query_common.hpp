@@ -125,6 +125,41 @@ bool brute_ray(const std::vector<Pt<D>>& c, const Pt<D>& ro, const Pt<D>& rd, fl
     return hit;
 }
 
+template <std::size_t D, class Pred>
+bool brute_ray_if(const std::vector<Pt<D>>& c, const Pt<D>& ro, const Pt<D>& rd, float max_t,
+                  float radius, Pred&& pred, float& out_t, std::uint32_t& out_id) {
+    float rl2 = 0.0f;
+    for (std::size_t d = 0; d < D; ++d) rl2 += rd[d] * rd[d];
+    if (rl2 <= 0.0f) return false;
+    const float inv = 1.0f / rl2;
+    const float r2 = radius * radius;
+    const float eps = radius > 0.0f ? 0.0f : 1e-5f;
+    float best = max_t;
+    std::uint32_t id = std::numeric_limits<std::uint32_t>::max();
+    bool hit = false;
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        if (!pred(static_cast<std::uint32_t>(i), ro, rd)) continue;
+        float tn = 0.0f;
+        for (std::size_t d = 0; d < D; ++d) tn += (c[i][d] - ro[d]) * rd[d];
+        const float t = tn * inv;
+        if (t < 0.0f || t >= best) continue;
+        float d2 = 0.0f;
+        for (std::size_t d = 0; d < D; ++d) {
+            const float px = ro[d] + t * rd[d];
+            const float diff = c[i][d] - px;
+            d2 += diff * diff;
+        }
+        if (d2 <= r2 + eps) {
+            best = t;
+            id = static_cast<std::uint32_t>(i);
+            hit = true;
+        }
+    }
+    out_t = best;
+    out_id = id;
+    return hit;
+}
+
 template <class Q>
 using PtOf = typename Q::point_t;
 
@@ -245,6 +280,49 @@ void check_ray(const Q& q, const std::vector<PtOf<Q>>& coords, std::mt19937& g, 
     }
 }
 
+template <class Q, class Pred>
+void check_ray_if(const Q& q, const std::vector<PtOf<Q>>& coords, std::mt19937& g,
+                  std::size_t nrays, float radius, Pred&& pred) {
+    using P = PtOf<Q>;
+    P mn, mx;
+    for (std::size_t d = 0; d < Dim<Q>; ++d) { mn[d] = 1e30f; mx[d] = -1e30f; }
+    for (const auto& p : coords)
+        for (std::size_t d = 0; d < Dim<Q>; ++d) {
+            mn[d] = std::min(mn[d], p[d]);
+            mx[d] = std::max(mx[d], p[d]);
+        }
+    float diag = 0.0f;
+    for (std::size_t d = 0; d < Dim<Q>; ++d) diag += (mx[d] - mn[d]) * (mx[d] - mn[d]);
+    diag = std::sqrt(diag);
+    const float max_t = diag;
+
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (std::size_t r = 0; r < nrays; ++r) {
+        P ro, rd;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) ro[d] = mn[d] + u(g) * (mx[d] - mn[d]);
+        float l = 0.0f;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) { rd[d] = nd(g); l += rd[d] * rd[d]; }
+        l = std::sqrt(l);
+        if (l < 1e-6f) continue;
+        for (std::size_t d = 0; d < Dim<Q>; ++d) rd[d] /= l;
+
+        float bt; std::uint32_t bid;
+        const bool bhit = brute_ray_if<Dim<Q>>(coords, ro, rd, max_t, radius, pred, bt, bid);
+
+        auto res = q.query_ray_if_inline(ro, rd, pred, max_t, radius);
+        REQUIRE(res.has_value() == bhit);
+        if (bhit) {
+            CHECK(close(res->t, bt, 1e-3f));
+            CHECK(pred(res->payload_id, ro, rd));
+        }
+
+        auto resd = q.query_ray_distance_if_inline(ro, rd, pred, max_t, radius);
+        REQUIRE(resd.has_value() == bhit);
+        if (bhit) CHECK(close(*resd, bt, 1e-3f));
+    }
+}
+
 template <class Tree, class View, std::size_t D>
 struct Built {
     Tree tree;
@@ -315,6 +393,14 @@ void run_ray(const std::vector<PtOf<View>>& coords, std::mt19937& g, std::size_t
     auto b = build_pair<Tree, View>(coords);
     REQUIRE(b.has_value());
     check_ray(b->view, coords, g, nrays, radius);
+}
+
+template <class Tree, class View, class Pred>
+void run_ray_if(const std::vector<PtOf<View>>& coords, std::mt19937& g, std::size_t nrays,
+                float radius, Pred&& pred) {
+    auto b = build_pair<Tree, View>(coords);
+    REQUIRE(b.has_value());
+    check_ray_if(b->view, coords, g, nrays, radius, pred);
 }
 
 }  // namespace kd3test

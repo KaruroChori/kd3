@@ -1,8 +1,4 @@
-// doctest suite for kd3: API smoke, exactness vs brute force, edge cases, and
-// a bounded differential fuzzer.
-//
-// Build target: `tests` (see xmake.lua). Compiled with -fno-tree-vectorize to
-// dodge the known GCC auto-vectorizer bug on tiny trees (see README).
+// Differential test suite for basic floating point parametrizations.
 #include <doctest/doctest.h>
 
 #include <kd3/kd3.hpp>
@@ -90,9 +86,9 @@ TEST_CASE("README quick-start example") {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("1-NN matches brute force across configs") {
-    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 8}>;
+    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = false}>;
     using T_aabb = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = true}>;
-    using T_leaves1 = kd3::KdTree<Limits3, {.leaf_size = 1}>;
+    using T_leaves1 = kd3::KdTree<Limits3, {.leaf_size = 1, .has_aabb = false}>;
     using T_leaves64 = kd3::KdTree<Limits3, {.leaf_size = 64, .has_aabb = true}>;
 
     std::mt19937 g(1);
@@ -107,7 +103,7 @@ TEST_CASE("1-NN matches brute force across configs") {
 }
 
 TEST_CASE("k-NN matches brute force across configs and k") {
-    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 16}>;
+    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 16, .has_aabb = false}>;
     using T_aabb = kd3::KdTree<Limits3, {.leaf_size = 16, .has_aabb = true}>;
 
     std::mt19937 g(2);
@@ -122,7 +118,7 @@ TEST_CASE("k-NN matches brute force across configs and k") {
 }
 
 TEST_CASE("filtered 1-NN and k-NN match brute force") {
-    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 16}>;
+    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 16, .has_aabb = false}>;
     using T_aabb = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = true}>;
 
     auto accept = [](std::uint32_t id, const auto& target) {
@@ -193,7 +189,7 @@ TEST_CASE("5D and 6D CPU queries match brute force") {
 }
 
 TEST_CASE("distance2 (payload-free) matches brute force") {
-    using T = kd3::KdTree<Limits3, {.leaf_size = 16, .has_payload = kd3::cfg_t::has_payload_t::NONE}>;
+    using T = kd3::KdTree<Limits3, {.leaf_size = 16, .has_payload = kd3::cfg_t::has_payload_t::NONE, .has_aabb = false}>;
     std::mt19937 g(3);
     auto c = make_coords<3>(g, 777);
     auto q = make_coords<3>(g, 100);
@@ -209,7 +205,7 @@ TEST_CASE("distance2 (payload-free) matches brute force") {
 }
 
 TEST_CASE("ray queries match brute force (radius 0 and >0)") {
-    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 8}>;
+    using T_plain = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = false}>;
     using T_aabb = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = true}>;
     std::mt19937 g(4);
     auto c = make_coords<3>(g, 500);
@@ -217,6 +213,12 @@ TEST_CASE("ray queries match brute force (radius 0 and >0)") {
     check_ray<T_aabb>(c, g, 400, 0.0f);
     check_ray<T_plain>(c, g, 400, 5.0f);
     check_ray<T_aabb>(c, g, 400, 5.0f);
+
+    auto accept = [](std::uint32_t id, const auto& ro, const auto& rd) {
+        return (id % 3u) != 0u || ro[0] + rd[0] >= 0.0f;
+    };
+    kd3test::run_ray_if<T_plain, typename T_plain::view_t>(c, g, 300, 0.0f, accept);
+    kd3test::run_ray_if<T_aabb, typename T_aabb::view_t>(c, g, 300, 5.0f, accept);
 }
 
 TEST_CASE("dimensionality: 2D and 4D 1-NN match brute force") {
@@ -289,7 +291,7 @@ static void fuzz_scenarios(std::uint32_t seed, int iters, std::size_t max_n) {
 }
 
 TEST_CASE("fuzz: differential vs brute force (leaf 8)") {
-    using Tree = kd3::KdTree<Limits3, {.leaf_size = 8}>;
+    using Tree = kd3::KdTree<Limits3, {.leaf_size = 8, .has_aabb = false}>;
     fuzz_scenarios<Tree>(0xC0FFEEu, 150, 700);
 }
 
@@ -304,6 +306,6 @@ TEST_CASE("fuzz: differential 2D (leaf 32, aabb)") {
 }
 
 TEST_CASE("fuzz: differential 4D (leaf 16)") {
-    using Tree = kd3::KdTree<Limits4, {.leaf_size = 16}>;
+    using Tree = kd3::KdTree<Limits4, {.leaf_size = 16, .has_aabb = false}>;
     fuzz_scenarios<Tree>(0xABCDu, 120, 500);
 }

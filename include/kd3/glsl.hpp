@@ -1,16 +1,13 @@
-#pragma once
-/**
- * @file glsl.hpp
- * @author karurochari
- * @brief Dynamic GLSL shader generator for the kd3 library.
- * @date 2026-05-15
- * 
- * @copyright Copyright (c) 2026
- */
+#pragma once 
+/// @file glsl.hpp
+/// @author karurochari
+/// @brief Dynamic GLSL shader generator for the kd3 library.
+/// @date 2026-05-15
+/// 
+/// @copyright Copyright (c) 2026
 
-/*
-    Warning: This generator only covers a subset of all possible configurations, mostly as they are limited by GLSL native types.
-*/
+// Warning: This generator only covers a subset of all possible configurations, mostly as they are limited by GLSL native types.
+
 
 #include <string>
 #include <sstream>
@@ -31,7 +28,7 @@ struct GlslConfigDyn {
         uint32_t binding_bks = 2;
         uint32_t binding_boxes = 3;
         uint32_t max_k = 8;
-        bool has_aabb = false;
+        bool has_aabb = cfg.has_aabb;
 
         size_t D=3;
 

@@ -1,6 +1,3 @@
-//g++ -std=c++23 -O2 -fopenmp -fno-tree-vectorize -Iinclude examples/mutable/main.cpp -o /tmp/mut && OMP_NUM_THREADS=24 /tmp/mut
-//A quick test to verify the idea of a mutable wrapper for kd3. Only kNN queries will work and multithreading needs extra care.
-
 #include "mut.hpp"
 
 #include <algorithm>
@@ -15,7 +12,7 @@
 
 using Limits = kd3::limits<float, 3>;
 constexpr kd3::cfg_t Cfg{.leaf_size = 16, .has_aabb = true};
-constexpr kd3::mut::mcfg_t MCfg{0.05f, 0.05f};
+constexpr kd3::mut::mcfg_t MCfg{0.05f, 0.05f, 128};
 using Mut = kd3::mut::MutableKdTreeView<Limits, Cfg, MCfg>;
 
 using Pt = Limits::point_t;
@@ -33,11 +30,20 @@ int main() {
     std::vector<uint64_t> dims(Mut::dims_for(N));
     std::vector<Mut::LeafBucket> buckets(Mut::buckets_for(N));
     std::vector<Mut::NodeBox> boxes(Mut::boxes_for(N));
-    std::vector<Knn> scratch(K + N);
+    std::vector<float> delta_vals(Mut::vals_for(N));
+    std::vector<uint64_t> delta_dims(Mut::dims_for(N));
+    std::vector<Mut::LeafBucket> delta_buckets(Mut::buckets_for(N));
+    std::vector<Mut::NodeBox> delta_boxes(Mut::boxes_for(N));
+    std::vector<Knn> scratch(2 * K);
 
-    auto built = Mut::create(Mut::Storage{points, dead, vals, dims, buckets, boxes, scratch});
+    auto built = Mut::create(Mut::Storage{points, dead, vals, dims, buckets, boxes, scratch,
+                                          delta_vals, delta_dims, delta_buckets, delta_boxes});
     if (!built) { std::printf("create failed\n"); return 1; }
     Mut& tree = *built;
+
+    // The compaction policy is runtime-configurable.
+    const auto policy = tree.policy();
+    tree.set_policy(policy);
 
     std::mt19937 g(1234);
     std::uniform_real_distribution<float> pos(-1.f, 1.f);
@@ -107,15 +113,21 @@ int main() {
         }
     }
 
-    std::printf("inserts=%zu erases=%zu queries=%zu compactions=%zu live=%zu failures=%zu mismatches=%zu\n",
-                inserts, erases, queries, tree.compactions(), tree.size(), failures, mismatches);
+    std::printf("inserts=%zu erases=%zu queries=%zu compactions=%zu delta_builds=%zu live=%zu failures=%zu mismatches=%zu\n",
+                inserts, erases, queries, tree.compactions(), tree.delta_builds(), tree.size(),
+                failures, mismatches);
 
     const Pt t = rnd_point();
-    auto r = tree.query_knn(t, std::span<Knn>(res.data(), 5));
+    auto r = tree.query_knn(t, std::span<Knn>(res.data(), 5),
+                            std::span<Knn>(scratch.data(), scratch.size()));
     if (r) {
         std::printf("sample k=5:");
         for (const auto& x : *r) std::printf(" (%u, %.5f)", x.payload_id, x.dist_sq);
         std::printf("\n");
     }
+
+    auto one = tree.query_1nn(t, std::span<Knn>(scratch.data(), scratch.size()));
+    if (one) std::printf("sample 1nn: (%u, %.5f)\n", one->payload_id, one->dist_sq);
+
     return mismatches == 0 ? 0 : 2;
 }

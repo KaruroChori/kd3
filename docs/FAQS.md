@@ -12,10 +12,12 @@ Never, always check, and ideally bring your own benchmarks.
 That being said:
 
 ```sh
-xmake f -m release --with_evaluation=y   # Gates off the heavy dependencies
+xmake f -m release --with_evaluation=y   # Gates the heavy dependencies
 xmake run fetch-datasets                 # Optional: real clouds -> ./datasets/
 xmake run benchmarks.comparative         # Single pass for 1-NN and 10-NN
 ```
+
+`--with_demo=y` is needed if you also want to link nanoflann for the comparative tests.
 
 `fetch-datasets` is an xmake target, so it only exists after the configure step. It downloads `bunny.ply`, `dragon.ply`, `cities.xyz` and `autzen.laz` into `./datasets/`, skips files already present, retries only the missing ones on the next run, and falls back to the Georgia Tech mirror if the Stanford graphics host is unreachable. The benchmark reads `./datasets` by default; pass `--dir=PATH` to use another folder. Synthetic clouds are generated on the fly, so they run even if you skip the download. The same download also provides the Autzen LiDAR scan used by the [stadium demo](../README.md#autzen-stadium-lidar).
 

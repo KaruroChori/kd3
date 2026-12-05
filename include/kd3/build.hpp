@@ -77,6 +77,8 @@ struct Builder {
     std::size_t B;
 
     inline void set_dim(std::size_t i, uint16_t dim) {
+        // `dims` is caller-provided and ORed here, so the caller must zero it
+        // before build_into.
         const std::size_t dims_per_word = KdTreeView<Limits, Cfg>::dims_per_word;
         const std::size_t dim_bits = KdTreeView<Limits, Cfg>::dim_bits;
         const std::size_t block = i / dims_per_word;
@@ -172,8 +174,8 @@ struct Builder {
 
 /// @brief Build a KD-tree into caller-provided preallocated spans.
 /// @param temp_pts Mutable span of points (mutated / sorted by centroid).
-/// @param target   Storage to fill (`vals` >= B-1, `dims` >= ceil((B-1)/dims_per_word),
-///                 `buckets` >= B).
+/// @param target   Storage to fill (`vals` >= B-1, zeroed `dims` >=
+///                 ceil((B-1)/dims_per_word), `buckets` >= B).
 /// @return A non-owning KdTreeView over the filled prefix, or an error.
 template <typename Limits, cfg_t Cfg>
 std::expected<KdTreeView<Limits, Cfg>, typename KdTreeView<Limits, Cfg>::error_t>

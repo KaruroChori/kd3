@@ -1,6 +1,6 @@
 #pragma once
 
 #define KD3_VERSION_MAJOR 1
-#define KD3_VERSION_MINOR 5
+#define KD3_VERSION_MINOR 6
 #define KD3_VERSION_PATCH 0
-#define KD3_VERSION_STRING "1.5.0"
+#define KD3_VERSION_STRING "1.6.0"

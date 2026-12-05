@@ -2,13 +2,16 @@ A 「✨blazingly fast✨」[^1] library for kd-trees of small key dimensionalit
 It uses nearly all tricks I was able to get out of my hat to make it as fast as possible: OpenMP for multithreading building, SIMD-friendly layouts whenever feasible, AoS/SoA design etc.  
 It is not the most complete nor the most flexible library out there, but it is what it needs to be, and within its narrow scope it works remarkably well.  
 
+[Interactive demos, benchmarks, and comparison](https://karurochori.github.io/kd3/) are available in the browser.
+
 ## Features
 
 - **Header-Only:** drop `include/kd3/*` into your project, and you are good to go. You are not tied to `xmake` as you build system of choice.  
 - **Extremely fast!** Like for real! k-NN queries in most scenarios are significantly faster compared to [nanoflann](https://github.com/jlblancoc/nanoflann), please check the complete [benchmarking docs](./docs/FAQS.md) for a comparative overview.
 - **Trivially Offloadable:** queries are executed through a non-owning `KdTreeView` (using `std::span`), making the search logic trivially copyable and perfectly suited for GPU offloading, embedded computing and storage via memory mapped files.
 - **SIMD Optimized:** tree leaves are formatted as Structure-of-Arrays (SoA), allowing distance calculations to be fully vectorized in bulk.
-- **Zero-Allocation:** traversal uses a bounded local stack and in-place buffer manipulation. Building also needs no allocations as the final tree size is predetermined by construction. Hence, queries and building needs no dynamic memory and are distributed as standalone headers, so that `std::vector` does not pollute your codebase.  
+- **Predicate-Constrained Queries:** `_if` variants of 1-NN, k-NN, distance and ray/cylinder queries take an application predicate and filter candidates inside traversal instead of post-filtering results.
+- **Zero-Allocation:** traversal uses a bounded local stack and in-place buffer manipulation. Building can work on statically allocated buffers, and the tree size is deterministically determined by construction. No `std::vector` polluting your codebase (but we have utility wrappers using dynamic memory).  
 - **C-API Available:** a C interface wrapper is provided for FFI integration, in the shape of an STB-like library.
 - **Shader implementation:** a GLSL generator[^4] for code matching the query functions, allowing rendering on the GPU without OpenMP device offloading without recomputing the trees.
 
@@ -137,7 +140,7 @@ The only other dependency is having OpenMP support on your system, or at the ver
 This project is packaged to be used via `xmake`, although using it is as a simple header library is totally fine while working from C++, so feel free to copy it in your project as long as licence and attribution is carried over.
 
 - `KD3_SIMD_PARALLELISM` to override the default parallism level, based on your architecture. Or just let autodetection do its job.
-- `KD3_USE_SIMD_QUERY` to use the hand-written SIMD query view (`query-simd.hpp`) as the alternative to the scalar `query.hpp` implementation. It requires AVX2+FMA or AVX-512; elsewhere it falls back to scalar. The demo targets enable it.
+- `KD3_USE_SIMD_QUERY` to use the hand-written SIMD query view (`query.XXX.hpp`) as the alternative to the scalar `query.hpp` implementation. It requires AVX2+FMA or AVX-512; elsewhere it falls back to scalar. The demo targets enable it.
 
 ### Known issues
 
@@ -175,6 +178,18 @@ xmake run benchmarks.comparative
 ```
 
 `fetch-datasets` is an xmake target, not a standalone script: it only exists after configuring with `--with_evaluation`. It downloads `datasets/bunny.ply`, `dragon.ply`, `cities.xyz` and `autzen.laz`, skips files that are already present, retries only the missing ones on the next run, and falls back to the Georgia Tech mirror if the Stanford graphics host is unreachable. The benchmark reads `./datasets` by default; pass `--dir=PATH` to use another folder. The synthetic clouds are generated on the fly, so they run even if you skip the download.
+
+For a scalar-vs-SIMD breakdown of individual query types:
+
+```sh
+xmake f -m release --use_custom_simd=y
+xmake run simd-float-micro
+xmake run simd-fixed-micro
+xmake run ray-micro
+```
+
+`ray-micro` is API-only and can be compiled against an older checkout to
+compare unfiltered ray performance before/after a query change.
 
 See [FAQS.md](./docs/FAQS.md) for the benchmark methodology, and [these results](./assets/results/5950X/) for a baseline from one of my older workstations.  
 

@@ -1,4 +1,4 @@
-local version = os.getenv("KD3_VERSION") or "1.5.0"
+local version = os.getenv("KD3_VERSION") or "1.6.0"
 local major, minor, patch = version:match("^(%d+)%.?(%d*)%.?(%d*)")
 set_version(version)
 set_license("AGPL-3.0-only")
@@ -97,7 +97,7 @@ target("c-interface")
 
 target("tests")
     set_kind("binary")
-    add_files("tests/main.cpp", "tests/query_scalar_float.cpp", "tests/c_api.cpp")
+    add_files("tests/main.cpp", "tests/build.cpp", "tests/query_scalar_float.cpp", "tests/c_api.cpp")
     add_includedirs("include", {public=true})
     add_packages(omp_package)
     add_packages("doctest")
@@ -134,6 +134,21 @@ if custom_simd then
     target("simd-fixed-micro")
         set_kind("binary")
         add_files("benchmarks/simd_fixed_micro.cpp")
+        add_defines("KD3_USE_SIMD_QUERY")
+        add_includedirs("include", {public=true})
+        add_packages(omp_package)
+        if is_arch("x86_64", "i386") then
+            add_cxxflags("-mavx2", "-mfma")
+        end
+        if is_mode("release") then
+            set_optimize("fastest")
+            if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+        end
+        set_default(false)
+
+    target("ray-micro")
+        set_kind("binary")
+        add_files("benchmarks/ray_micro.cpp")
         add_defines("KD3_USE_SIMD_QUERY")
         add_includedirs("include", {public=true})
         add_packages(omp_package)
@@ -203,8 +218,20 @@ option("with_evaluation")
     set_description("Build the real-world-dataset suite (fetch-datasets, laz2bin, benchmarks.comparative)")
 option_end()
 
+-- Option that builds the mutable wrapper benchmark.
+option("with_mutable_bench")
+    set_default(false)
+    set_showmenu(true)
+    set_category("Build Options")
+    set_description("Build the mutable kd3 vs nanoflann benchmark")
+option_end()
+
 if has_config("with_evaluation") then
     add_requires("lastools", { configs = { shared = false } })
+    add_requires("nanoflann")
+end
+
+if has_config("with_mutable_bench") then
     add_requires("nanoflann")
 end
 
@@ -244,8 +271,8 @@ if has_config("with_evaluation") then
         set_policy("check.target_package_licenses", false)
         add_defines("KD3_BENCH_LIBLAS")
         if has_config("with_demo") then
-            add_packages("nanoflann")
-            add_defines("KD3_BENCH_NANOFLANN")
+        add_packages("nanoflann")
+        add_defines("KD3_BENCH_NANOFLANN")
         end
         if is_mode("release") then
             set_optimize("fastest")
@@ -253,6 +280,25 @@ if has_config("with_evaluation") then
         end
         -- `xmake run` would otherwise start the binary from a build directory,
         -- hiding the datasets/ folder next to the project.
+        set_rundir(os.projectdir())
+        set_default(false)
+end
+
+if has_config("with_mutable_bench") then
+    target("benchmarks.mutable")
+        set_kind("binary")
+        add_files("benchmarks/mutable.comparative.cpp")
+        add_includedirs("include", {public=true})
+        add_includedirs("examples/mutable")
+        add_packages(omp_package)
+        add_packages("nanoflann")
+        add_defines("KD3_USE_SIMD_QUERY")
+        -- Dodge the known GCC auto-vectorizer bug in the builder.
+        add_cxxflags("-fno-tree-vectorize")
+        if is_mode("release") then
+            set_optimize("fastest")
+            if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+        end
         set_rundir(os.projectdir())
         set_default(false)
 end

@@ -1,12 +1,10 @@
 #pragma once 
-/**
- * @file query.hpp
- * @author karurochari
- * @brief Lightweight part of the kd3 library, without memory allocations and embedded-friendly.
- * @date 2026-05-04
- * 
- * @copyright Copyright (c) 2026
- */
+/// @file query.hpp
+/// @author karurochari
+/// @brief Lightweight & embedded-friendly side of the kd3 library, without memory allocations.
+/// @date 2026-05-04
+/// 
+/// @copyright Copyright (c) 2026
 
 #include <span>
 #include <expected>
@@ -18,6 +16,22 @@
 #include <concepts>
 #include <type_traits>
 #include "version.h"
+
+#if defined(__has_include)
+#  if __has_include(<version>)
+#    include <version>
+#  endif
+#  if defined(__cpp_lib_simd) && __has_include(<simd>)
+#    include <simd>
+#    define KD3_HAS_STD_SIMD 1
+#  elif defined(__cpp_lib_experimental_simd) && __has_include(<experimental/simd>)
+#    include <experimental/simd>
+#    define KD3_HAS_STD_EXPERIMENTAL_SIMD 1
+#  elif defined(KD3_USE_EXPERIMENTAL_SIMD) && __has_include(<experimental/simd>)
+#    include <experimental/simd>
+#    define KD3_HAS_STD_EXPERIMENTAL_SIMD 1
+#  endif
+#endif
 
 // Force-inline for hot query paths. __forceinline / always_inline ensure the
 // per-frame query is inlined into the caller for a tight render loop, while the
@@ -32,15 +46,65 @@
 
 namespace kd3 {
 
+
 using std::sort;
 using std::nth_element;
 using default_scalar_t = float;
 
 namespace detail {
 
-/// Predicate used by the unfiltered query entry points. The filtered
-/// implementation is the single baseline; this constexpr predicate is inlined
-/// to nothing in optimized builds.
+/// @brief ISA-derived SIMD width used when std::simd is unavailable.
+constexpr std::size_t fallback_simd_parallelism() noexcept {
+#if defined(__AVX512F__)
+    return 16;
+#elif defined(__AVX2__) || defined(__AVX__)
+    return 8;
+#elif defined(__SSE4_2__) || defined(__SSE2__)
+    return 4;
+#else
+    return 1;
+#endif
+}
+
+#if defined(KD3_HAS_STD_SIMD)
+/// @brief Width of std::native_simd<T>, or 0 when the type is unavailable.
+template <class T, class = void>
+struct std_native_simd_width : std::integral_constant<std::size_t, 0> {};
+template <class T>
+struct std_native_simd_width<T, std::void_t<decltype(std::native_simd<T>::size())>>
+    : std::integral_constant<std::size_t, std::native_simd<T>::size()> {};
+#endif
+
+#if defined(KD3_HAS_STD_EXPERIMENTAL_SIMD)
+/// @brief Width of std::experimental::native_simd<T>, or 0 when unavailable.
+template <class T, class = void>
+struct exp_native_simd_width : std::integral_constant<std::size_t, 0> {};
+template <class T>
+struct exp_native_simd_width<T,
+    std::void_t<decltype(std::experimental::native_simd<T>::size())>>
+    : std::integral_constant<std::size_t, std::experimental::native_simd<T>::size()> {};
+#endif
+
+/// @brief Natural SIMD width: std::simd when advertised, else compiler ISA macros.
+constexpr std::size_t detect_simd_parallelism() noexcept {
+#if defined(KD3_HAS_STD_SIMD)
+    constexpr auto w = std_native_simd_width<default_scalar_t>::value;
+    if constexpr (w > 0) return w;
+    else return fallback_simd_parallelism();
+#elif defined(KD3_HAS_STD_EXPERIMENTAL_SIMD)
+    constexpr auto w = exp_native_simd_width<default_scalar_t>::value;
+    if constexpr (w > 0) return w;
+    else return fallback_simd_parallelism();
+#else
+    return fallback_simd_parallelism();
+#endif
+}
+
+}  // namespace detail
+
+namespace detail {
+
+/// Predicate used as default by the unfiltered query entry points.
 inline constexpr auto accept_all =
     [](auto&&, const auto&) constexpr noexcept { return true; };
 
@@ -82,12 +146,10 @@ struct limits{
         return std::numeric_limits<T>::max();
     }
 
-    /**
-    * @brief Absolute tolerance used by the ray query when the ray has no radius.
-    *
-    * Compared against a squared distance, so it is a squared-distance epsilon.
-    * Parameterized per scalar type the same way as INF/INF2.
-    */
+    /// @brief Absolute tolerance used by the ray query when the ray has no radius.
+    ///
+    /// Compared against a squared distance, so it is a squared-distance epsilon.
+    /// Parameterized per scalar type the same way as INF/INF2.
     template<typename T>
     constexpr static T EPS_v(){
         if constexpr (std::is_same_v<T,double>) return 1e-12;
@@ -96,26 +158,19 @@ struct limits{
         else return T{};  // Integers have no epsilon; exact match only.
     }
     
-    /**
-    * @brief D-dimensional point structure used for building the tree.
-    */
+    /// @brief D-dimensional point structure used for building the tree.
     struct FatPoint {
         point_t coords;
         payload_t payload_id;
     };
 
-    /**
-    * @brief Information for ray hits.
-    * 
-    */
+    /// @brief Information for ray hits.
     struct RayHit {
         distance_t t;
         payload_t payload_id;
     };
 
-    /**
-    * @brief Represents a nearest neighbor search result.
-    */
+    /// @brief Represents a nearest neighbor search result.
     struct KnnResult {
         distance_t dist_sq;
         payload_t payload_id;
@@ -134,49 +189,51 @@ struct limits{
 
 struct cfg_t{
 #ifndef KD3_SIMD_PARALLELISM
-    #if (__cpp_lib_simd || __cpp_lib_experimental_simd) && __has_include(<simd>)
-        #include <simd>
-        constexpr static  size_t simd_parallelism = std::native_simd<default_scalar_t>::size();
-    #elif (__cpp_lib_simd || __cpp_lib_experimental_simd) && __has_include(<experimental/simd>)
-        #include <experimental/simd>
-        constexpr static  size_t simd_parallelism = std::experimental::native_simd<default_scalar_t>::size();
-    #elif defined(__AVX512F__)
-        constexpr static  size_t simd_parallelism = 16;
-    #elif defined(__AVX2__) || defined(__AVX__)
-        constexpr static size_t simd_parallelism = 8;
-    #elif defined(__SSE4_2__) || defined(__SSE2__)
-        constexpr static  size_t simd_parallelism = 4;
-    #else
-        constexpr static  size_t simd_parallelism = 1;
-    #endif
+    constexpr static size_t simd_parallelism = detail::detect_simd_parallelism();
 #else
     constexpr static  size_t simd_parallelism = KD3_SIMD_PARALLELISM;
     #undef KD3_SIMD_PARALLELISM
 #endif
+    /// Minimum traversal stack. Must be >= ceil(log2(2*B-1)) + 1 for the
+    /// largest tree you build (B = ceil(n / leaf_size)); too small a value can
+    /// overflow the query stack.
     size_t max_stack_depth = 48*2;
     size_t thres_thread = 10'000;
     size_t leaf_size = simd_parallelism*4;
     enum has_payload_t{NONE, INDEX, OTHER} has_payload= has_payload_t::INDEX;
     /// Store a tight AABB per subtree at build time, so far-from-data queries can
     /// discard whole subtrees with one point-to-box test instead of plane tests only.
-    bool has_aabb = false;
+    /// Default enabled.
+    bool has_aabb = true;
     /// Width (in floats) for the hand-written SIMD query view: 0 = native, else 8/16.
     size_t vector_width = 0;
 };
 
-// ---------------------------------------------------------
-// NON-OWNING VIEW (Trivially Copyable, Device-Offloadable)
-// ---------------------------------------------------------
+namespace detail {
 
-/**
- * @brief Non-owning view of a kd-tree, capable of querying and device offload.
- * 
- * This class consists only of spans, making it trivially copyable and safe to 
- * map to device memory (e.g., via OpenMP target offload) for parallel queries.
- * 
- * @tparam Limits picking types for its content.
- * @tparam _cfg configuration flags and constants
- */
+/// @brief Compile-time validation shared by KdTree and KdTreeView.
+template <cfg_t Cfg, class Limits>
+inline constexpr bool valid_cfg = [] {
+    static_assert(Cfg.leaf_size > 0, "kd3: cfg.leaf_size must be greater than 0");
+    static_assert(Cfg.max_stack_depth >= 8,
+                  "kd3: cfg.max_stack_depth is too small; increase it for large trees");
+    static_assert(Limits::D >= 1, "kd3: Limits::D must be at least 1");
+    static_assert(Cfg.vector_width == 0 || Cfg.vector_width == 8
+                      || Cfg.vector_width == 16,
+                  "kd3: cfg.vector_width must be 0 (native), 8, or 16");
+    static_assert(Cfg.simd_parallelism > 0, "kd3: cfg.simd_parallelism must be > 0");
+    return true;
+}();
+
+}  // namespace detail
+
+/// @brief Non-owning view of a kd-tree, capable of querying and device offload.
+/// 
+/// This class consists only of spans, making it trivially copyable and safe to 
+/// map to device memory (e.g., via OpenMP target offload) for parallel queries.
+/// 
+/// @tparam Limits picking types for its content.
+/// @tparam _cfg configuration flags and constants
 template <typename Limits=limits<default_scalar_t>, cfg_t _cfg = {}>
 class KdTreeView {
 public:
@@ -190,7 +247,8 @@ public:
     using KnnResult = Limits::KnnResult;
 
     constexpr static cfg_t cfg = _cfg;
-    
+    static_assert(detail::valid_cfg<_cfg, Limits>);
+
     // Dynamic bit-packing based on dimensions. Small trees stay compact; past
     // 256 dims an axis needs 16 bits, which still fits 4 axes per 64-bit word.
     static constexpr size_t dim_bits = []() {
@@ -204,26 +262,20 @@ public:
     static constexpr size_t dim_mask = (1ULL << dim_bits) - 1;
     static constexpr size_t dims_per_word = 64 / dim_bits;
 
-    /**
-    * @brief A bucket representing a leaf node in the kd-tree containing multiple points.
-    */
+    /// @brief A bucket representing a leaf node in the kd-tree containing multiple points.
     struct LeafBucket {
         alignas(std::min<size_t>(64, cfg.simd_parallelism*8)) scalar_t coords[Limits::D][cfg.leaf_size];
         payload_t ids[cfg.has_payload!=cfg_t::has_payload_t::NONE?cfg.leaf_size:0];
     };
 
-    /**
-    * @brief Tight axis-aligned bounding box of one subtree, indexed by node index.
-    */
+    /// @brief Tight axis-aligned bounding box of one subtree, indexed by node index.
     struct NodeBox {
         point_t minc;
         point_t maxc;
     };
 
-    /**
-    * @brief Error codes for KdTree operations.
-    */
-    enum struct error_t { Ok, EmptyInput, EmptyContainer, NotSupported, NotImplemented, NotFound, InsufficientStorage };
+    /// @brief Error codes for KdTree operations.
+    enum struct error_t { Ok, EmptyInput, EmptyContainer, NotSupported, NotImplemented, NotFound, InsufficientStorage, OutOfMemory };
 
     std::span<const scalar_t> split_vals;
     std::span<const uint64_t> split_dims;
@@ -232,21 +284,17 @@ public:
     point_t max_root;
     std::span<const NodeBox> node_boxes;
 
-    /**
-     * @brief Default constructor creating an empty view.
-     */
+    /// @brief Default constructor creating an empty view.
     KdTreeView() = default;
 
-    /**
-     * @brief Construct a view from existing data arrays.
-     *
-     * @param vals Span of split values.
-     * @param dims Span of split dimensions (packed).
-     * @param bks Span of leaf buckets.
-     * @param min_root Root BBOX min point
-     * @param max_root Root BBOX max point
-     * @param boxes Optional per-subtree AABBs (2B-1 entries, indexed by node index).
-     */
+    /// @brief Construct a view from existing data arrays.
+    ///
+    /// @param vals Span of split values.
+    /// @param dims Span of split dimensions (packed).
+    /// @param bks Span of leaf buckets.
+    /// @param min_root Root BBOX min point
+    /// @param max_root Root BBOX max point
+    /// @param boxes Optional per-subtree AABBs (2B-1 entries, indexed by node index).
     KdTreeView(std::span<const scalar_t> vals,
                std::span<const uint64_t> dims,
                std::span<const LeafBucket> bks,
@@ -256,313 +304,11 @@ public:
     ) : split_vals(vals), split_dims(dims), buckets(bks), min_root(min_root), max_root(max_root),
         node_boxes(boxes) {}
 
-    /**
-     * @brief Squared distance between a target point and the tight box of a subtree.
-     *
-     * A valid lower bound for the distance to any point stored in that subtree.
-     */
-    KD3_INLINE distance_t node_dist_sq(size_t node_idx, const point_t target) const noexcept {
-        const NodeBox& b = node_boxes[node_idx];
-        distance_t total = {};
-        for (size_t d = 0; d < Limits::D; ++d) {
-            const distance_t v = static_cast<distance_t>(target[d]);
-            const distance_t diff =
-                std::max(std::max(static_cast<distance_t>(b.minc[d]) - v,
-                                  v - static_cast<distance_t>(b.maxc[d])),
-                         distance_t{});
-            total += diff * diff;
-        }
-        return total;
-    }
-
-    /**
-     * @brief Ray-vs-subtree-box slab test; clamps the [t_in_min,t_in_max] interval.
-     *
-     * The box is conservatively thickened by @p radius (Minkowski per axis), so
-     * points within that distance of the ray line are never pruned.
-     *
-     * @return true if the interval survives the intersection; outputs entry/exit.
-     */
-    KD3_INLINE bool node_slab(size_t node_idx, const point_t& ro, const point_t& rd,
-                              scalar_t radius, scalar_t t_in_min, scalar_t t_in_max,
-                              scalar_t& out_enter, scalar_t& out_exit) const noexcept {
-        const NodeBox& b = node_boxes[node_idx];
-        scalar_t enter = t_in_min;
-        scalar_t exit  = t_in_max;
-        for (size_t d = 0; d < Limits::D; ++d) {
-            if (rd[d] == scalar_t{}) {
-                if (ro[d] < b.minc[d] - radius || ro[d] > b.maxc[d] + radius) return false;
-            } else {
-                const scalar_t inv = scalar_t{1} / rd[d];
-                scalar_t ta = (b.minc[d] - radius - ro[d]) * inv;
-                scalar_t tb = (b.maxc[d] + radius - ro[d]) * inv;
-                if (ta > tb) { const scalar_t tmp = ta; ta = tb; tb = tmp; }
-                enter = std::max(enter, ta);
-                exit  = std::min(exit, tb);
-                if (enter > exit) return false;
-            }
-        }
-        out_enter = enter;
-        out_exit  = exit;
-        return true;
-    }
-
-    /**
-     * @brief Retrieves the split dimension for a given node index.
-     * 
-     * @param i Node index.
-     * @return uint16_t The split dimension index (0-based).
-     */
-    KD3_INLINE uint16_t get_dim(size_t i) const noexcept {
-        size_t block = i / dims_per_word;
-        size_t offset = (i % dims_per_word) * dim_bits;
-        return static_cast<uint16_t>((split_dims[block] >> offset) & dim_mask);
-    }
-
-    /**
-     * @brief Find the closest intersection between a ray and points in the Kd-Tree.
-     * 
-     * @param ro 3-scalar_t array representing the ray origin.
-     * @param rd 3-scalar_t array representing the ray direction.
-     * @param max_t The maximum traversal distance along the ray.
-     * @param radius Optional. Represents the mathematical thickness of the ray (Cylinder query).
-     * @return  The closest point hit, or error.
-     */
-    std::expected<RayHit, error_t> query_ray(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
-        return query_ray_inline(ro, rd, max_t, radius);
-    }
-
-    template <bool WithIndex>
-    KD3_INLINE std::expected<std::conditional_t<WithIndex, RayHit, distance_t>, error_t>
-    ray_impl(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
-        if constexpr (WithIndex && cfg.has_payload!=cfg_t::has_payload_t::INDEX) return std::unexpected{error_t::NotSupported};
-        if constexpr (!std::is_floating_point_v<distance_t>) return std::unexpected{error_t::NotSupported};
-        if (buckets.empty()) [[unlikely]] return std::unexpected{error_t::EmptyContainer};
-
-        struct RayNode { size_t idx; scalar_t t_min; scalar_t t_max; };
-        RayNode stack[cfg.max_stack_depth];
-        size_t stack_sz = 0;
-        
-        scalar_t best_t = max_t;
-        [[maybe_unused]] payload_t best_id = Limits::INF_IDX;
-        bool hit = false;
-        
-        point_t inv_rd;
-        for (size_t i = 0; i < Limits::D; ++i) {
-            inv_rd[i] = (rd[i] == 0.0f) ? 0.0f : (1.0f / rd[i]); 
-        }
-
-        scalar_t tN = scalar_t{};
-        scalar_t tF = max_t;
-        for (size_t i = 0; i < Limits::D; ++i) {
-            if (rd[i] == scalar_t{}) {
-                if (ro[i] < min_root[i] - radius || ro[i] > max_root[i] + radius)
-                    return std::unexpected{error_t::NotFound};
-            } else {
-                scalar_t t1 = (min_root[i] - radius - ro[i]) * inv_rd[i];
-                scalar_t t2 = (max_root[i] + radius - ro[i]) * inv_rd[i];
-                if (t1 > t2) { const scalar_t tmp = t1; t1 = t2; t2 = tmp; }
-                tN = std::max(tN, t1);
-                tF = std::min(tF, t2);
-            }
-        }
-
-        if (tN > tF) return std::unexpected{error_t::NotFound};
-        
-        stack[stack_sz++] = {0, tN, tF};
-
-        scalar_t rd_len_sq = 0.0f;
-        for (size_t d = 0; d < Limits::D; ++d) rd_len_sq += rd[d]*rd[d];
-
-        scalar_t inv_rd_len_sq = rd_len_sq > 0.0f ? 1.0f / rd_len_sq : 0.0f;
-        scalar_t radius_sq = radius * radius;
-        scalar_t eps = radius_sq > scalar_t{} ? scalar_t{} : Limits::EPS;
-
-        const size_t LEAF_THRESHOLD = buckets.size() - 1;
-        bool tight = false;
-        if constexpr (cfg.has_aabb) tight = node_boxes.size() >= 2 * buckets.size() - 1;
-
-        while (stack_sz > 0) {
-            auto [curr, t_min, node_t_max] = stack[--stack_sz];
-            
-            // Front-to-back culling
-            if (t_min >= best_t) continue;
-            
-            if (curr >= LEAF_THRESHOLD) {
-                size_t bucket_idx = curr - LEAF_THRESHOLD;
-                const auto& b = buckets[bucket_idx];
-                
-                if constexpr (cfg.simd_parallelism > 1) {
-                    scalar_t ts[cfg.leaf_size] = {};
-                    for (size_t d = 0; d < Limits::D; ++d) {
-                        for (size_t i = 0; i < cfg.leaf_size; ++i)
-                            ts[i] += (b.coords[d][i] - ro[d]) * rd[d];
-                    }
-                    for (size_t i = 0; i < cfg.leaf_size; ++i)
-                        ts[i] *= inv_rd_len_sq;
-
-                    scalar_t ds[cfg.leaf_size] = {};
-                    for (size_t d = 0; d < Limits::D; ++d) {
-                        for (size_t i = 0; i < cfg.leaf_size; ++i) {
-                            scalar_t px = ro[d] + ts[i] * rd[d];
-                            scalar_t diff = b.coords[d][i] - px;
-                            ds[i] += diff * diff;
-                        }
-                    }
-
-                    for (size_t i = 0; i < cfg.leaf_size; ++i) {
-                        if (ts[i] >= 0.0f && ts[i] < best_t && ds[i] <= radius_sq + eps) {
-                            best_t = ts[i];
-                            if constexpr (WithIndex) best_id = b.ids[i];
-                            hit = true;
-                        }
-                    }
-                }
-                // Legacy path is faster if SIMD word size is too small.
-                else {
-                    for (size_t i = 0; i < cfg.leaf_size; ++i) {
-                        scalar_t t_num = 0.0f;
-                        for (size_t d = 0; d < Limits::D; ++d)
-                            t_num += (b.coords[d][i] - ro[d]) * rd[d];
-
-                        scalar_t t = t_num * inv_rd_len_sq;
-                        if (t >= 0.0f && t < best_t) {
-                            scalar_t dist_sq = 0.0f;
-                            for (size_t d = 0; d < Limits::D; ++d) {
-                                scalar_t px = ro[d] + t * rd[d];
-                                scalar_t diff = b.coords[d][i] - px;
-                                dist_sq += diff * diff;
-                            }
-                            if (dist_sq <= radius_sq + eps) {
-                                best_t = t;
-                                if constexpr (WithIndex) best_id = b.ids[i];
-                                hit = true;
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            
-            const size_t left_child = 2 * curr + 1;
-            const size_t right_child = 2 * curr + 2;
-
-            if (tight) {
-                scalar_t l_enter = t_min, l_exit = node_t_max;
-                scalar_t r_enter = t_min, r_exit = node_t_max;
-                const bool hl = node_slab(left_child, ro, rd, radius, t_min, node_t_max, l_enter, l_exit);
-                const bool hr = node_slab(right_child, ro, rd, radius, t_min, node_t_max, r_enter, r_exit);
-                const bool vl = hl && l_enter < best_t;
-                const bool vr = hr && r_enter < best_t;
-                if (vl && vr) {
-                    if (l_enter <= r_enter) {
-                        stack[stack_sz++] = {right_child, r_enter, r_exit};
-                        stack[stack_sz++] = {left_child,  l_enter,  l_exit };
-                    } else {
-                        stack[stack_sz++] = {left_child,  l_enter,  l_exit };
-                        stack[stack_sz++] = {right_child, r_enter, r_exit};
-                    }
-                } else if (vl) {
-                    stack[stack_sz++] = {left_child,  l_enter,  l_exit };
-                } else if (vr) {
-                    stack[stack_sz++] = {right_child, r_enter, r_exit};
-                }
-                continue;
-            }
-
-            uint16_t dim = get_dim(curr);
-            scalar_t split = split_vals[curr];
-            
-            // Handle ray traveling exactly parallel to the partition plane
-            if (rd[dim] == 0.0f) {
-                scalar_t dist_to_split = split - ro[dim];
-                if (dist_to_split > radius) {
-                    stack[stack_sz++] = {left_child, t_min, node_t_max};
-                } else if (dist_to_split < -radius) {
-                    stack[stack_sz++] = {right_child, t_min, node_t_max};
-                } else {
-                    stack[stack_sz++] = {right_child, t_min, node_t_max};
-                    stack[stack_sz++] = {left_child, t_min, node_t_max};
-                }
-                continue;
-            }
-            
-            size_t first  = rd[dim] >= 0.0f ? left_child : right_child;
-            size_t second = rd[dim] >= 0.0f ? right_child : left_child;
-            
-            scalar_t t_split = (split - ro[dim]) * inv_rd[dim];
-            scalar_t abs_inv_rd = inv_rd[dim] < 0.0f ? -inv_rd[dim] : inv_rd[dim];
-            scalar_t t_margin = radius * abs_inv_rd;
-            
-            scalar_t t_enter_second = t_split - t_margin;
-            scalar_t t_leave_first  = t_split + t_margin;
-            
-            bool visit_first  = t_min <= t_leave_first;
-            bool visit_second = node_t_max >= t_enter_second;
-            
-            if (visit_first && visit_second) {
-                // Front-to-back: Push furthest child 'second' first, so we evaluate 'first' child first.
-                scalar_t max_t_enter = t_min > t_enter_second ? t_min : t_enter_second;
-                scalar_t min_t_leave = node_t_max < t_leave_first ? node_t_max : t_leave_first;
-                
-                stack[stack_sz++] = {second, max_t_enter, node_t_max};
-                stack[stack_sz++] = {first, t_min, min_t_leave};
-            } else if (visit_first) {
-                stack[stack_sz++] = {first, t_min, node_t_max};
-            } else if (visit_second) {
-                stack[stack_sz++] = {second, t_min, node_t_max};
-            }
-        }
-        
-        // Filter out dummy padding points safely
-        if (hit) {
-            if constexpr (WithIndex) {
-                if (best_id != Limits::INF_IDX) return RayHit{best_t, best_id};
-            } else {
-                return static_cast<distance_t>(best_t);
-            }
-        }
-
-        return std::unexpected{error_t::NotFound};
-    }
-
-    KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
-        return ray_impl<true>(ro, rd, max_t, radius);
-    }
-
-    /**
-     * @brief Find the closest intersection between a ray and points in the Kd-Tree.
-     * 
-     * @param ro 3-scalar_t array representing the ray origin.
-     * @param rd 3-scalar_t array representing the ray direction.
-     * @param max_t The maximum traversal distance along the ray.
-     * @param radius Optional. Represents the mathematical thickness of the ray (Cylinder query).
-     * @return  The distance to the closest point hit, or error.
-     */
-    std::expected<distance_t, error_t> query_ray_distance(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
-        return query_ray_distance_inline(ro,rd,max_t,radius);
-    }
-
-    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_inline(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
-        return ray_impl<false>(ro, rd, max_t, radius);
-    }
-
-    /**
-     * @brief Find the single nearest neighbor (1-NN) for a given target.
-     * 
-     * @param target 3-scalar_t array representing the query coordinates.
-     * @return The closest point found, or error.
-     */
-    KD3_INLINE std::expected<KnnResult, error_t> query_1nn(const point_t target) const noexcept {
-        return query_1nn_inline(target);
-    }
-
-    /**
-     * @brief Shared 1-NN traversal used by both filtered and unfiltered queries.
-     *
-     * Filtered is the baseline; unfiltered callers pass detail::accept_all,
-     * whose checks are removed at compile time.
-     */
+protected:
+    /// @brief Shared 1-NN traversal used by both filtered and unfiltered queries.
+    ///
+    /// Filtered is the baseline; unfiltered callers pass detail::accept_all,
+    /// whose checks are removed at compile time.
     template <bool WithPayload, class Accept>
     KD3_INLINE std::expected<std::conditional_t<WithPayload, KnnResult, distance_t>, error_t>
     nn1_impl_if(const point_t target, Accept&& accept) const noexcept {
@@ -681,52 +427,265 @@ public:
         else return min_dist_sq;
     }
 
-    template <bool WithPayload>
-    KD3_INLINE std::expected<std::conditional_t<WithPayload, KnnResult, distance_t>, error_t>
-    nn1_impl(const point_t target) const noexcept {
-        return nn1_impl_if<WithPayload>(target, detail::accept_all);
+    /// @brief Squared distance between a target point and the tight box of a subtree.
+    ///
+    /// A valid lower bound for the distance to any point stored in that subtree.
+    KD3_INLINE distance_t node_dist_sq(size_t node_idx, const point_t target) const noexcept {
+        const NodeBox& b = node_boxes[node_idx];
+        distance_t total = {};
+        for (size_t d = 0; d < Limits::D; ++d) {
+            const distance_t v = static_cast<distance_t>(target[d]);
+            const distance_t diff =
+                std::max(std::max(static_cast<distance_t>(b.minc[d]) - v,
+                                  v - static_cast<distance_t>(b.maxc[d])),
+                         distance_t{});
+            total += diff * diff;
+        }
+        return total;
     }
 
-    KD3_INLINE std::expected<KnnResult, error_t> query_1nn_inline(const point_t target) const noexcept {
-        return nn1_impl<true>(target);
+    /// @brief Ray-vs-subtree-box slab test; clamps the [t_in_min,t_in_max] interval.
+    ///
+    /// The box is conservatively thickened by @p radius (Minkowski per axis), so
+    /// points within that distance of the ray line are never pruned.
+    ///
+    /// @return true if the interval survives the intersection; outputs entry/exit.
+    KD3_INLINE bool node_slab(size_t node_idx, const point_t& ro, const point_t& rd,
+                              scalar_t radius, scalar_t t_in_min, scalar_t t_in_max,
+                              scalar_t& out_enter, scalar_t& out_exit) const noexcept {
+        const NodeBox& b = node_boxes[node_idx];
+        scalar_t enter = t_in_min;
+        scalar_t exit  = t_in_max;
+        for (size_t d = 0; d < Limits::D; ++d) {
+            if (rd[d] == scalar_t{}) {
+                if (ro[d] < b.minc[d] - radius || ro[d] > b.maxc[d] + radius) return false;
+            } else {
+                const scalar_t inv = scalar_t{1} / rd[d];
+                scalar_t ta = (b.minc[d] - radius - ro[d]) * inv;
+                scalar_t tb = (b.maxc[d] + radius - ro[d]) * inv;
+                if (ta > tb) { const scalar_t tmp = ta; ta = tb; tb = tmp; }
+                enter = std::max(enter, ta);
+                exit  = std::min(exit, tb);
+                if (enter > exit) return false;
+            }
+        }
+        out_enter = enter;
+        out_exit  = exit;
+        return true;
     }
 
-    /**
-     * @brief Find the nearest neighbour accepted by a predicate.
-     *
-     * The predicate is a hard filter: rejected points are never returned and do
-     * not affect the pruning bound. Traversal can still prune on the geometric
-     * distance because accepted points are a subset of the subtree.
-     *
-     * @param target Query coordinates.
-     * @param accept Callable with signature bool(payload_t, const point_t&).
-     * @return The nearest accepted point, or error_t::NotFound if none is accepted.
-     */
-    template <class Accept>
-    std::expected<KnnResult, error_t> query_1nn_if(const point_t target, Accept&& accept) const noexcept {
-        return query_1nn_if_inline(target, accept);
+    /// @brief Retrieves the split dimension for a given node index.
+    /// 
+    /// @param i Node index.
+    /// @return uint16_t The split dimension index (0-based).
+    KD3_INLINE uint16_t get_dim(size_t i) const noexcept {
+        size_t block = i / dims_per_word;
+        size_t offset = (i % dims_per_word) * dim_bits;
+        return static_cast<uint16_t>((split_dims[block] >> offset) & dim_mask);
     }
 
-    template <class Accept>
-    KD3_INLINE std::expected<KnnResult, error_t>
-    query_1nn_if_inline(const point_t target, Accept&& accept) const noexcept {
-        return nn1_impl_if<true>(target, accept);
-    }
+    template <bool WithIndex, class Accept>
+    KD3_INLINE std::expected<std::conditional_t<WithIndex, RayHit, distance_t>, error_t>
+    ray_impl_if(const point_t ro, const point_t rd, scalar_t max_t, scalar_t radius,
+                Accept&& accept) const noexcept {
+        if constexpr ((WithIndex || !detail::accept_all_predicate<Accept>)
+                      && cfg.has_payload!=cfg_t::has_payload_t::INDEX) return std::unexpected{error_t::NotSupported};
+        if constexpr (!std::is_floating_point_v<distance_t>) return std::unexpected{error_t::NotSupported};
+        if (buckets.empty()) [[unlikely]] return std::unexpected{error_t::EmptyContainer};
 
-    /**
-     * @brief Find the k-nearest neighbors (k-NN) for a given target.
-     * 
-     * @param target 3-scalar_t array representing the query coordinates.
-     * @param buffer A pre-allocated span used to store and manage the max-heap of results. 
-     *               The size of this span determines 'k'.
-     * @return A subspan of the buffer containing the found results, sorted from nearest to furthest. Or error.
-     */
-    std::expected<std::span<KnnResult>, error_t> query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
-        return query_knn_inline(target, buffer);
-    }
+        struct RayNode { size_t idx; scalar_t t_min; scalar_t t_max; };
+        RayNode stack[cfg.max_stack_depth];
+        size_t stack_sz = 0;
+        
+        scalar_t best_t = max_t;
+        [[maybe_unused]] payload_t best_id = Limits::INF_IDX;
+        bool hit = false;
+        
+        point_t inv_rd;
+        for (size_t i = 0; i < Limits::D; ++i) {
+            inv_rd[i] = (rd[i] == 0.0f) ? 0.0f : (1.0f / rd[i]); 
+        }
 
-    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_inline(const point_t target, std::span<KnnResult> buffer) const noexcept {
-        return knn_impl_if(target, buffer, detail::accept_all);
+        scalar_t tN = scalar_t{};
+        scalar_t tF = max_t;
+        for (size_t i = 0; i < Limits::D; ++i) {
+            if (rd[i] == scalar_t{}) {
+                if (ro[i] < min_root[i] - radius || ro[i] > max_root[i] + radius)
+                    return std::unexpected{error_t::NotFound};
+            } else {
+                scalar_t t1 = (min_root[i] - radius - ro[i]) * inv_rd[i];
+                scalar_t t2 = (max_root[i] + radius - ro[i]) * inv_rd[i];
+                if (t1 > t2) { const scalar_t tmp = t1; t1 = t2; t2 = tmp; }
+                tN = std::max(tN, t1);
+                tF = std::min(tF, t2);
+            }
+        }
+
+        if (tN > tF) return std::unexpected{error_t::NotFound};
+        
+        stack[stack_sz++] = {0, tN, tF};
+
+        scalar_t rd_len_sq = 0.0f;
+        for (size_t d = 0; d < Limits::D; ++d) rd_len_sq += rd[d]*rd[d];
+
+        scalar_t inv_rd_len_sq = rd_len_sq > 0.0f ? 1.0f / rd_len_sq : 0.0f;
+        scalar_t radius_sq = radius * radius;
+        scalar_t eps = radius_sq > scalar_t{} ? scalar_t{} : Limits::EPS;
+
+        const size_t LEAF_THRESHOLD = buckets.size() - 1;
+        bool tight = false;
+        if constexpr (cfg.has_aabb) tight = node_boxes.size() >= 2 * buckets.size() - 1;
+
+        while (stack_sz > 0) {
+            auto [curr, t_min, node_t_max] = stack[--stack_sz];
+            
+            // Front-to-back culling
+            if (t_min >= best_t) continue;
+            
+            if (curr >= LEAF_THRESHOLD) {
+                size_t bucket_idx = curr - LEAF_THRESHOLD;
+                const auto& b = buckets[bucket_idx];
+                
+                if constexpr (cfg.simd_parallelism > 1) {
+                    scalar_t ts[cfg.leaf_size] = {};
+                    for (size_t d = 0; d < Limits::D; ++d) {
+                        for (size_t i = 0; i < cfg.leaf_size; ++i)
+                            ts[i] += (b.coords[d][i] - ro[d]) * rd[d];
+                    }
+                    for (size_t i = 0; i < cfg.leaf_size; ++i)
+                        ts[i] *= inv_rd_len_sq;
+
+                    scalar_t ds[cfg.leaf_size] = {};
+                    for (size_t d = 0; d < Limits::D; ++d) {
+                        for (size_t i = 0; i < cfg.leaf_size; ++i) {
+                            scalar_t px = ro[d] + ts[i] * rd[d];
+                            scalar_t diff = b.coords[d][i] - px;
+                            ds[i] += diff * diff;
+                        }
+                    }
+
+                    for (size_t i = 0; i < cfg.leaf_size; ++i) {
+                        if (ts[i] >= 0.0f && ts[i] < best_t && ds[i] <= radius_sq + eps) {
+                            if constexpr (!detail::accept_all_predicate<Accept>) {
+                                if (b.ids[i] == Limits::INF_IDX) continue;
+                                if (!accept(b.ids[i], ro, rd)) continue;
+                            }
+                            best_t = ts[i];
+                            if constexpr (WithIndex) best_id = b.ids[i];
+                            hit = true;
+                        }
+                    }
+                }
+                // Legacy path is faster if SIMD word size is too small.
+                else {
+                    for (size_t i = 0; i < cfg.leaf_size; ++i) {
+                        scalar_t t_num = 0.0f;
+                        for (size_t d = 0; d < Limits::D; ++d)
+                            t_num += (b.coords[d][i] - ro[d]) * rd[d];
+
+                        scalar_t t = t_num * inv_rd_len_sq;
+                        if (t >= 0.0f && t < best_t) {
+                            scalar_t dist_sq = 0.0f;
+                            for (size_t d = 0; d < Limits::D; ++d) {
+                                scalar_t px = ro[d] + t * rd[d];
+                                scalar_t diff = b.coords[d][i] - px;
+                                dist_sq += diff * diff;
+                            }
+                            if (dist_sq <= radius_sq + eps) {
+                                if constexpr (!detail::accept_all_predicate<Accept>) {
+                                    if (b.ids[i] == Limits::INF_IDX) continue;
+                                    if (!accept(b.ids[i], ro, rd)) continue;
+                                }
+                                best_t = t;
+                                if constexpr (WithIndex) best_id = b.ids[i];
+                                hit = true;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            
+            const size_t left_child = 2 * curr + 1;
+            const size_t right_child = 2 * curr + 2;
+
+            if (tight) {
+                scalar_t l_enter = t_min, l_exit = node_t_max;
+                scalar_t r_enter = t_min, r_exit = node_t_max;
+                const bool hl = node_slab(left_child, ro, rd, radius, t_min, node_t_max, l_enter, l_exit);
+                const bool hr = node_slab(right_child, ro, rd, radius, t_min, node_t_max, r_enter, r_exit);
+                const bool vl = hl && l_enter < best_t;
+                const bool vr = hr && r_enter < best_t;
+                if (vl && vr) {
+                    if (l_enter <= r_enter) {
+                        stack[stack_sz++] = {right_child, r_enter, r_exit};
+                        stack[stack_sz++] = {left_child,  l_enter,  l_exit };
+                    } else {
+                        stack[stack_sz++] = {left_child,  l_enter,  l_exit };
+                        stack[stack_sz++] = {right_child, r_enter, r_exit};
+                    }
+                } else if (vl) {
+                    stack[stack_sz++] = {left_child,  l_enter,  l_exit };
+                } else if (vr) {
+                    stack[stack_sz++] = {right_child, r_enter, r_exit};
+                }
+                continue;
+            }
+
+            uint16_t dim = get_dim(curr);
+            scalar_t split = split_vals[curr];
+            
+            // Handle ray traveling exactly parallel to the partition plane
+            if (rd[dim] == 0.0f) {
+                scalar_t dist_to_split = split - ro[dim];
+                if (dist_to_split > radius) {
+                    stack[stack_sz++] = {left_child, t_min, node_t_max};
+                } else if (dist_to_split < -radius) {
+                    stack[stack_sz++] = {right_child, t_min, node_t_max};
+                } else {
+                    stack[stack_sz++] = {right_child, t_min, node_t_max};
+                    stack[stack_sz++] = {left_child, t_min, node_t_max};
+                }
+                continue;
+            }
+            
+            size_t first  = rd[dim] >= 0.0f ? left_child : right_child;
+            size_t second = rd[dim] >= 0.0f ? right_child : left_child;
+            
+            scalar_t t_split = (split - ro[dim]) * inv_rd[dim];
+            scalar_t abs_inv_rd = inv_rd[dim] < 0.0f ? -inv_rd[dim] : inv_rd[dim];
+            scalar_t t_margin = radius * abs_inv_rd;
+            
+            scalar_t t_enter_second = t_split - t_margin;
+            scalar_t t_leave_first  = t_split + t_margin;
+            
+            bool visit_first  = t_min <= t_leave_first;
+            bool visit_second = node_t_max >= t_enter_second;
+            
+            if (visit_first && visit_second) {
+                // Front-to-back: Push furthest child 'second' first, so we evaluate 'first' child first.
+                scalar_t max_t_enter = t_min > t_enter_second ? t_min : t_enter_second;
+                scalar_t min_t_leave = node_t_max < t_leave_first ? node_t_max : t_leave_first;
+                
+                stack[stack_sz++] = {second, max_t_enter, node_t_max};
+                stack[stack_sz++] = {first, t_min, min_t_leave};
+            } else if (visit_first) {
+                stack[stack_sz++] = {first, t_min, node_t_max};
+            } else if (visit_second) {
+                stack[stack_sz++] = {second, t_min, node_t_max};
+            }
+        }
+        
+        // Filter out dummy padding points safely
+        if (hit) {
+            if constexpr (WithIndex) {
+                if (best_id != Limits::INF_IDX) return RayHit{best_t, best_id};
+            } else {
+                return static_cast<distance_t>(best_t);
+            }
+        }
+
+        return std::unexpected{error_t::NotFound};
     }
 
     /**
@@ -868,60 +827,308 @@ public:
         
         return buffer.subspan(0, valid_results);
     }
+    
+public:
 
-    /**
-     * @brief Find the k-nearest neighbours accepted by a predicate.
-     *
-     * Rejected points are treated as absent: they never enter the result heap and
-     * never tighten its bound. As with query_1nn_if, this is a hard filter, not
-     * a post-filtered k-NN.
-     *
-     * @param target Query coordinates.
-     * @param buffer Pre-allocated result storage; its size is k.
-     * @param accept Callable with signature bool(payload_t, const point_t&).
-     * @return Accepted results sorted nearest-first, or an error.
-     */
+    /// @name Query interface
+    ///
+    /// Every query family (`ray`, `ray_distance`, `1nn`, `distance2`, `knn`)
+    /// exposes the same four entry points:
+    ///
+    /// | variant             | filtering | inlining              |
+    /// |---------------------|-----------|-----------------------|
+    /// | `query_X`           | none      | regular               |
+    /// | `query_X_if`        | predicate | regular               |
+    /// | `query_X_inline`    | none      | forced (`KD3_INLINE`) |
+    /// | `query_X_if_inline` | predicate | forced (`KD3_INLINE`) |
+    ///
+    /// Unfiltered variants are implemented as their `_if` counterpart with
+    /// `detail::accept_all`; predicate checks disappear at compile time and
+    /// id/payload handling is emitted only when the result needs it. The
+    /// `_inline` variants are the hot-path entries for tight loops, while the
+    /// plain variants keep the public surface compact.
+    /// @{
+
+    /// @brief Find the closest intersection between a ray and points in the Kd-Tree.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`) because the hit
+    /// includes the payload id.
+    ///
+    /// @note `rd` must be unit length for `t` and `max_t` to be Euclidean
+    /// distances. For non-unit directions they are ray-parameter values.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction (unit length for distance semantics).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query), in world units.
+    /// @return The closest hit (ray parameter and payload id), or error.
+    std::expected<RayHit, error_t> query_ray(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_inline(ro, rd, max_t, radius);
+    }
+    /// @brief Find the closest ray hit accepted by a predicate.
+    ///
+    /// The predicate is a hard filter evaluated per candidate point. Rejected
+    /// points never update the closest hit and never tighten the traversal bound.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return The closest accepted hit, or error.
+    template <class Accept>
+    std::expected<RayHit, error_t> query_ray_if(const point_t ro, const point_t rd, Accept&& accept,
+                                                scalar_t max_t = Limits::INF,
+                                                scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<true>(ro, rd, max_t, radius, accept);
+    }
+
+    /// @brief Force-inlined variant of query_ray_if.
+    ///
+    /// Intended for hot paths; semantics are identical to query_ray_if.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return The closest accepted hit, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_if_inline(const point_t ro, const point_t rd,
+                                                                  Accept&& accept,
+                                                                  scalar_t max_t = Limits::INF,
+                                                                  scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<true>(ro, rd, max_t, radius, accept);
+    }
+
+    /// @brief Force-inlined variant of query_ray.
+    ///
+    /// Intended for hot paths; semantics are identical to query_ray.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return The closest hit, or error.
+    KD3_INLINE std::expected<RayHit, error_t> query_ray_inline(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_if_inline(ro, rd, detail::accept_all, max_t, radius);
+    }
+
+    /// @brief Find the closest intersection distance between a ray and points in the Kd-Tree.
+    ///
+    /// Does not require payload ids unless the filtered variant is used.
+    ///
+    /// @note `rd` must be unit length for the returned value and `max_t` to be
+    /// Euclidean distances. For non-unit directions they are ray-parameter values.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction (unit length for distance semantics).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query), in world units.
+    /// @return Distance along the ray to the closest hit, or error.
+    std::expected<distance_t, error_t> query_ray_distance(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_distance_inline(ro,rd,max_t,radius);
+    }
+
+    /// @brief Force-inlined variant of query_ray_distance.
+    ///
+    /// Intended for hot paths; semantics are identical to query_ray_distance.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return Distance to the closest hit, or error.
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_inline(const point_t ro, const point_t rd, scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
+        return query_ray_distance_if_inline(ro, rd, detail::accept_all, max_t, radius);
+    }
+
+    /// @brief Distance to the closest ray hit accepted by a predicate.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`). Rejected
+    /// points never update the closest hit.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return Distance to the closest accepted hit, or error.
+    template <class Accept>
+    std::expected<distance_t, error_t> query_ray_distance_if(const point_t ro, const point_t rd,
+                                                             Accept&& accept,
+                                                             scalar_t max_t = Limits::INF,
+                                                             scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<false>(ro, rd, max_t, radius, accept);
+    }
+
+    /// @brief Force-inlined variant of query_ray_distance_if.
+    ///
+    /// Intended for hot paths; semantics are identical to query_ray_distance_if.
+    ///
+    /// @param ro Ray origin.
+    /// @param rd Ray direction.
+    /// @param accept Callable with signature bool(payload_t, const point_t&, const point_t&).
+    /// @param max_t Maximum traversal distance along the ray.
+    /// @param radius Optional thickness of the ray (cylinder query).
+    /// @return Distance to the closest accepted hit, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<distance_t, error_t> query_ray_distance_if_inline(
+        const point_t ro, const point_t rd, Accept&& accept,
+        scalar_t max_t = Limits::INF, scalar_t radius = scalar_t{}) const noexcept {
+        return ray_impl_if<false>(ro, rd, max_t, radius, accept);
+    }
+
+    /// @brief Find the single nearest neighbour (1-NN) for a given target.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`) because the result
+    /// includes the payload id.
+    ///
+    /// @param target Query coordinates.
+    /// @return The closest point (squared distance and payload id), or error.
+    std::expected<KnnResult, error_t> query_1nn(const point_t target) const noexcept {
+        return query_1nn_inline(target);
+    }
+
+    /// @brief Force-inlined variant of query_1nn.
+    ///
+    /// Intended for hot paths; semantics are identical to query_1nn.
+    ///
+    /// @param target Query coordinates.
+    /// @return The closest point (squared distance and payload id), or error.
+    KD3_INLINE std::expected<KnnResult, error_t> query_1nn_inline(const point_t target) const noexcept {
+        return query_1nn_if_inline(target, detail::accept_all);
+    }
+
+    /// @brief Find the nearest neighbour accepted by a predicate.
+    ///
+    /// The predicate is a hard filter: rejected points are never returned and do
+    /// not affect the pruning bound. Traversal can still prune on the geometric
+    /// distance because accepted points are a subset of the subtree.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return The nearest accepted point, or error_t::NotFound if none is accepted.
+    template <class Accept>
+    std::expected<KnnResult, error_t> query_1nn_if(const point_t target, Accept&& accept) const noexcept {
+        return query_1nn_if_inline(target, accept);
+    }
+
+    /// @brief Force-inlined variant of query_1nn_if.
+    ///
+    /// Intended for hot paths; semantics are identical to query_1nn_if.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return The nearest accepted point, or error.
+    template <class Accept>
+    KD3_INLINE std::expected<KnnResult, error_t>
+    query_1nn_if_inline(const point_t target, Accept&& accept) const noexcept {
+        return nn1_impl_if<true>(target, accept);
+    }
+
+    /// @brief Find the k-nearest neighbours (k-NN) for a given target.
+    ///
+    /// Requires payload ids (`cfg.has_payload == INDEX`) because results
+    /// include payload ids.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @return A subspan of the buffer with the found results, sorted
+    ///         nearest-first, or error.
+    std::expected<std::span<KnnResult>, error_t> query_knn(const point_t target, std::span<KnnResult> buffer) const noexcept {
+        return query_knn_inline(target, buffer);
+    }
+
+    /// @brief Force-inlined variant of query_knn.
+    ///
+    /// Intended for hot paths; semantics are identical to query_knn.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @return A subspan of the buffer with the found results, sorted
+    ///         nearest-first, or error.
+    KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_inline(const point_t target, std::span<KnnResult> buffer) const noexcept {
+        return knn_impl_if(target, buffer, detail::accept_all);
+    }
+
+    /// @brief Find the k-nearest neighbours accepted by a predicate.
+    ///
+    /// Rejected points are treated as absent: they never enter the result heap and
+    /// never tighten its bound. As with query_1nn_if, this is a hard filter, not
+    /// a post-filtered k-NN.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size is k.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return Accepted results sorted nearest-first, or an error.
     template <class Accept>
     std::expected<std::span<KnnResult>, error_t>
     query_knn_if(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
         return query_knn_if_inline(target, buffer, accept);
     }
 
+    /// @brief Force-inlined variant of query_knn_if.
+    ///
+    /// Intended for hot paths; semantics are identical to query_knn_if.
+    ///
+    /// @param target Query coordinates.
+    /// @param buffer Pre-allocated result storage; its size determines k.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return A subspan of the accepted results, sorted nearest-first, or error.
     template <class Accept>
     KD3_INLINE std::expected<std::span<KnnResult>, error_t>
     query_knn_if_inline(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
         return knn_impl_if(target, buffer, accept);
     }
 
-    /**
-     * @brief Find the single nearest neighbor (1-NN) for a given target.
-     * 
-     * @param target 3-float array representing the query coordinates.
-     * @return The distance to the closest point found, or error.
-     */
+    /// @brief Squared distance to the nearest neighbour (1-NN) of a target.
+    ///
+    /// This is the 1-NN traversal without payload/id tracking.
+    ///
+    /// @param target Query coordinates.
+    /// @return Squared distance to the closest point, or error.
     std::expected<distance_t,error_t> query_distance2(const point_t target) const noexcept {
         return query_distance2_inline(target);
     }
 
+    /// @brief Force-inlined variant of query_distance2.
+    ///
+    /// Intended for hot paths; semantics are identical to query_distance2.
+    ///
+    /// @param target Query coordinates.
+    /// @return Squared distance to the closest point, or error.
     KD3_INLINE std::expected<distance_t,error_t> query_distance2_inline(const point_t target) const noexcept {
-        return nn1_impl<false>(target);
+        return query_distance2_if_inline(target, detail::accept_all);
     }
 
-    /**
-     * @brief Distance to the nearest neighbour accepted by a predicate.
-     *
-     * Unlike query_distance2, filtering requires payload ids.
-     */
+    /// @brief Squared distance to the nearest neighbour accepted by a predicate.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`). Rejected
+    /// points never update the pruning bound.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return Squared distance to the nearest accepted point, or error.
     template <class Accept>
     std::expected<distance_t,error_t> query_distance2_if(const point_t target, Accept&& accept) const noexcept {
         return query_distance2_if_inline(target, accept);
     }
 
+    /// @brief Force-inlined variant of query_distance2_if.
+    ///
+    /// Intended for hot paths; semantics are identical to query_distance2_if.
+    ///
+    /// @param target Query coordinates.
+    /// @param accept Callable with signature bool(payload_t, const point_t&).
+    /// @return Squared distance to the nearest accepted point, or error.
     template <class Accept>
     KD3_INLINE std::expected<distance_t,error_t>
     query_distance2_if_inline(const point_t target, Accept&& accept) const noexcept {
         return nn1_impl_if<false>(target, accept);
     }
+
+    /// @}
 };
 
 }
@@ -931,11 +1138,14 @@ public:
       && __has_include("query.avx.hpp")
     #include "query.avx.hpp"
     #define KD3_SIMD_QUERY_AVAILABLE 1
-  #elif (defined(__aarch64__) || defined(_M_ARM64) || defined(__ARM_NEON)) \
-      && __has_include("query.neon.hpp")
-    #include "query.neon.hpp"
-    #define KD3_SIMD_QUERY_AVAILABLE 1
+  //#elif (defined(__aarch64__) || defined(_M_ARM64) || defined(__ARM_NEON)) \
+  //    && __has_include("query.neon.hpp")
+  //  #include "query.neon.hpp"
+  //  #define KD3_SIMD_QUERY_AVAILABLE 1
   #else
     #warning "KD3_USE_SIMD_QUERY is set but no SIMD backend matches this target; using the scalar view"
   #endif
 #endif
+
+#undef KD3_HAS_STD_SIMD
+#undef KD3_HAS_STD_EXPERIMENTAL_SIMD

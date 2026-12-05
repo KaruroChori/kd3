@@ -1,31 +1,29 @@
-/**
- * @file benchmarks.comparative.cpp
- * @brief Dataset-driven comparative benchmarking of kd3 configurations against
- *        structured synthetic distributions and real-world point clouds
- *        (see tools/fetch-datasets.lua).
- *
- * Two test kinds run over every cloud, each spanning the configuration matrix
- * where the node type is semantically valid:
- *
- *   knn (k = --knn, default 10, payload-bearing trees only):
- *       base : fat nodes, median splits
- *       aabb : fat nodes + per-subtree bounding boxes (cfg_t::has_aabb)
- *
- *   nn1 (exact 1-NN, minimum squared distance - the only query the
- *        lightweight nodes support):
- *       base / aabb            : through query_1nn
- *       fast / fast-aabb       : payload-free nodes (cfg_t::has_payload = NONE)
- *                                through query_distance2_inline
- *
- * Query distributions for both kinds:
- *   - bbox-volume : queries uniform inside the cloud bounding box (raymarch-like access)
- *   - on-cloud    : queries sampled from the cloud itself, small jitter (kNN-graph-like access)
- *
- * All rows are validated against brute force. nanoflann (when compiled in via
- * --with_demo) is measured once per cloud/distribution at matching k and
- * stamped as a fixed reference. Results stream into kd3_datasets_report.csv
- * and a Plotly comparison graph next to the binaries.
- */
+/// @brief Dataset-driven comparative benchmarking of kd3 configurations against
+///        structured synthetic distributions and real-world point clouds
+///        (see tools/fetch-datasets.lua).
+///
+/// Two test kinds run over every cloud, each spanning the configuration matrix
+/// where the node type is semantically valid:
+///
+///   knn (k = --knn, default 10, payload-bearing trees only):
+///       base : fat nodes, median splits
+///       aabb : fat nodes + per-subtree bounding boxes (cfg_t::has_aabb)
+///
+///   nn1 (exact 1-NN, minimum squared distance - the only query the
+///        lightweight nodes support):
+///       base / aabb            : through query_1nn
+///       fast / fast-aabb       : payload-free nodes (cfg_t::has_payload = NONE)
+///                                through query_distance2_inline
+///
+/// Query distributions for both kinds:
+///   - bbox-volume : queries uniform inside the cloud bounding box (raymarch-like access)
+///   - on-cloud    : queries sampled from the cloud itself, small jitter (kNN-graph-like access)
+///
+/// All rows are validated against brute force. nanoflann (when compiled in via
+/// --with_demo) is measured once per cloud/distribution at matching k and
+/// stamped as a fixed reference. Results stream into kd3_datasets_report.csv
+/// and a Plotly comparison graph next to the binaries.
+
 
 #include "datasets.hpp"
 
@@ -49,11 +47,12 @@
 #include <nanoflann.hpp>
 #endif
 
-using TreeType       = kd3::KdTree<kd3::limits<float>, {.leaf_size = 32}>;
+using TreeType       = kd3::KdTree<kd3::limits<float>, {.leaf_size = 32, .has_aabb = false}>;
 using TreeTypeAabb   = kd3::KdTree<kd3::limits<float>, {.leaf_size = 32, .has_aabb = true}>;
 using TreeTypeFast   = kd3::KdTree<kd3::limits<float>,
                                    {.leaf_size = 32,
-                                    .has_payload = kd3::cfg_t::has_payload_t::NONE}>;
+                                    .has_payload = kd3::cfg_t::has_payload_t::NONE,
+                                    .has_aabb = false}>;
 using TreeTypeFastAabb = kd3::KdTree<kd3::limits<float>,
                                      {.leaf_size = 32,
                                       .has_payload = kd3::cfg_t::has_payload_t::NONE,

@@ -1,12 +1,9 @@
-/**
- * @author karurochari
- * @brief A very condensed demo to show how kd3 can be used for direct raytracing.
- * @version 0.1
- * @date 2026-05-11
- * 
- * @copyright Copyright (c) 2026
- * 
- */
+/// @author karurochari
+/// @brief A very condensed demo to show how kd3 can be used for direct raytracing.
+/// @version 0.1
+/// @date 2026-05-11
+/// 
+/// @copyright Copyright (c) 2026
 
 // Suggestion for the user, cap OMP_NUM_THREADS below the logical core count.
 // Else the render/upload threads will be starved.

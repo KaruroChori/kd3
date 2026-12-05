@@ -1,12 +1,9 @@
-/**
- * @file kd3-c.h
- * @author karurochari
- * @brief C header for the vec3 kd-tree
- * @date 2026-05-06
- * 
- * @copyright Copyright (c) 2026
- * 
- */
+/// @file kd3-c.h
+/// @author karurochari
+/// @brief C header for the vec3 kd-tree
+/// @date 2026-05-06
+/// 
+/// @copyright Copyright (c) 2026
 
 #ifndef KD3_NS
 #   define KD3_NS kd3
@@ -64,7 +61,7 @@ extern "C" {
 #endif
 
 #ifndef KD3_HAS_AABB
-#   define KD3_HAS_AABB 0
+#   define KD3_HAS_AABB 1
 #endif
 
 #ifndef KD3_THRES_THREAD
@@ -79,10 +76,7 @@ typedef KD3_BASE_TYPE     KD3$(scalar_t);
 typedef KD3_DISTANCE_TYPE KD3$(distance_t);
 typedef KD3_PAYLOAD_TYPE  KD3$(payload_t);
 
-/**
- * @brief Error states which can be returned by the library.
- * 
- */
+/// @brief Error states which can be returned by the library.
 typedef enum  {
     KD3$(Ok),
     KD3$(EmptyInput),
@@ -90,40 +84,30 @@ typedef enum  {
     KD3$(NotSupported),
     KD3$(NotImplemented),
     KD3$(NotFound),
-    KD3$(InsufficientStorage)
+    KD3$(InsufficientStorage),
+    KD3$(OutOfMemory)
 } KD3$(error_t);
 
-/**
- * @brief Matching kd3::Point
- * 
- */
+/// @brief Matching kd3::Point
 typedef struct {
     KD3$(scalar_t) coords[KD3_DIMENSIONS];
     KD3$(payload_t) payload_id;
 } KD3$(point_t);
 
-/**
- * @brief Matching kd3::KnnResult
- * 
- */
+/// @brief Matching kd3::KnnResult
 typedef struct {
     KD3$(distance_t) dist_sq;
     KD3$(payload_t)  payload_id;
 } KD3$(knn_result_t);
 
-/**
- * @brief Matching kd3::RayHit
- * 
- */
+/// @brief Matching kd3::RayHit
 typedef struct{ 
     KD3$(scalar_t)  t;
     KD3$(payload_t) payload_id;
 } KD3$(ray_hit_t);
 
-/**
- * @brief Configuration for runtime GLSL shader generation.
- * Fields match kd3::GlslConfigDyn; see glsl.hpp for details.
- */
+/// @brief Configuration for runtime GLSL shader generation.
+/// Fields match kd3::GlslConfigDyn; see glsl.hpp for details.
 typedef struct {
     const char        *prefix;
     uint32_t           binding_vals;
@@ -139,84 +123,74 @@ typedef struct {
     uint32_t           simd_parallelism;
 } KD3$(glsl_config_t);
 
-/**
- * @brief Opaque handle to a built kd-tree
- */
+/// @brief Opaque handle to a built kd-tree
 typedef struct KD3$(tree_t) KD3$(tree_t);
 
-/**
- * @brief Build a kd-tree from a given array of points.
- *
- * @param points  Pointer to an array of `kd3_point_t`.
- * @param npoints Number of points in the array.
- * @param error   Optional output pointer, receives 0 on success or >0 on error.
- * 
- * @return kd3_tree_t* A non-NULL handle on success, NULL on failure.
- */
-KD3$(tree_t) *KD3$(tree_create)(const KD3$(point_t) *points,
+/// @brief Build a kd-tree from a given array of points.
+///
+/// @param points  Pointer to a mutable array of `kd3_point_t`. Content will be reordered.
+/// @param npoints Number of points in the array.
+/// @param error   Optional output pointer, receives 0 on success or >0 on error.
+/// 
+/// @return kd3_tree_t* A non-NULL handle on success, NULL on failure.
+KD3$(tree_t) *KD3$(tree_create)(KD3$(point_t) *points,
                                 size_t npoints,
                                 KD3$(error_t) *error);
 
-/**
- * @brief Destroy a tree created with `kd3_tree_create`.
- * 
- * @param tree Pointer to the tree handle to destroy.
- */
+/// @brief Destroy a tree created with `kd3_tree_create`.
+/// 
+/// @param tree Pointer to the tree handle to destroy.
 void KD3$(tree_destroy)(KD3$(tree_t) *tree);
 
-/**
- * @brief Find the single nearest neighbor (1-NN) for a given target.
- *
- * @param tree   The tree handle.
- * @param target Array with query coordinates.
- * @param out    Pointer to a result struct that will be filled with the best match.
- * 
- * @return kd3_error_t
- */
+/// @brief Find the single nearest neighbor (1-NN) for a given target.
+///
+/// @param tree   The tree handle.
+/// @param target Array with query coordinates.
+/// @param out    Pointer to a result struct that will be filled with the best match.
+/// 
+/// @return kd3_error_t
 KD3$(error_t) KD3$(tree_query_1nn)(const KD3$(tree_t) *tree,
                                    const KD3$(scalar_t) target[KD3_DIMENSIONS],
                                    KD3$(knn_result_t) *out);
 
-/**
- * @brief Find the distance squared to the nearest neighbor (1-NN) of a given target.
- *
- * @param tree   The tree handle.
- * @param target Array with query coordinates.
- * @param out    Pointer to a variable where to store the result.
- * 
- * @return kd3_error_t
- */
+/// @brief Find the distance squared to the nearest neighbor (1-NN) of a given target.
+///
+/// @param tree   The tree handle.
+/// @param target Array with query coordinates.
+/// @param out    Pointer to a variable where to store the result.
+/// 
+/// @return kd3_error_t
 KD3$(error_t) KD3$(tree_query_distance2)(const KD3$(tree_t) *tree,
                                          const KD3$(scalar_t) target[KD3_DIMENSIONS],
                                          KD3$(distance_t) *out);
 
-/**
- * @brief Find the k-nearest neighbors (k-NN) for a given target.
- *
- * @param tree    The tree handle.
- * @param target  Array with query coordinates.
- * @param results Caller-allocated linear array of at least `k` elements to store results.
- * @param k       Number of neighbours to return (k > 0), later overridden with their actual number.
- * 
- * @return kd3_error_t
- */
+/// @brief Find the k-nearest neighbors (k-NN) for a given target.
+///
+/// @param tree    The tree handle.
+/// @param target  Array with query coordinates.
+/// @param results Caller-allocated linear array of at least `k` elements to store results.
+/// @param k       Number of neighbours to return (k > 0), later overridden with their actual number.
+/// 
+/// @return kd3_error_t
 KD3$(error_t) KD3$(tree_query_knn)(const KD3$(tree_t) *tree,
                                    const KD3$(scalar_t) target[KD3_DIMENSIONS],
                                    KD3$(knn_result_t) *results,
                                    size_t *k);
 
-/**
- * @brief Find the closest intersection between a ray and points in the Kd-Tree.
- *
- * @param tree   The tree handle.
- * @param ro     Ray origin coordinates.
- * @param rd     Ray direction coordinates.
- * @param max_t  The maximum traversal distance along the ray.
- * @param radius Optional. Represents the mathematical thickness of the ray.
- * @param out    Pointer to a result struct that will be filled with the best match.
- * 
- * @return kd3_error_t
- */
+/// @brief Find the closest intersection between a ray and points in the Kd-Tree.
+///
+/// @param tree   The tree handle.
+/// @param ro     Ray origin coordinates.
+/// @param rd     Ray direction coordinates (unit length for distance semantics).
+/// @param max_t  The maximum traversal distance along the ray.
+/// @param radius Optional. Represents the mathematical thickness of the ray, in
+///               world units.
+/// @param out    Pointer to a result struct that will be filled with the best match.
+///
+/// @note `t` and `max_t` are Euclidean distances only when `rd` is unit length;
+/// otherwise they are ray-parameter values.
+/// 
+/// @return kd3_error_t
 KD3$(error_t) KD3$(tree_query_ray)(const KD3$(tree_t) *tree,
                                    const KD3$(scalar_t) ro[KD3_DIMENSIONS],
                                    const KD3$(scalar_t) rd[KD3_DIMENSIONS],
@@ -224,18 +198,19 @@ KD3$(error_t) KD3$(tree_query_ray)(const KD3$(tree_t) *tree,
                                    KD3$(scalar_t) radius,
                                    KD3$(ray_hit_t) *out);
 
-/**
- * @brief Find the distance to the closest intersection between a ray and points in the Kd-Tree (ignores index).
- *
- * @param tree   The tree handle.
- * @param ro     Ray origin coordinates.
- * @param rd     Ray direction coordinates.
- * @param max_t  The maximum traversal distance along the ray.
- * @param radius Optional. Represents the mathematical thickness of the ray.
- * @param out    Pointer to a variable where to store the resulting distance.
- * 
- * @return kd3_error_t
- */
+/// @brief Find the distance to the closest intersection between a ray and points in the Kd-Tree (ignores index).
+/// @param tree   The tree handle.
+/// @param ro     Ray origin coordinates.
+/// @param rd     Ray direction coordinates (unit length for distance semantics).
+/// @param max_t  The maximum traversal distance along the ray.
+/// @param radius Optional. Represents the mathematical thickness of the ray, in
+///               world units.
+/// @param out    Pointer to a variable where to store the resulting distance.
+///
+/// @note The returned distance and `max_t` are Euclidean only when `rd` is unit
+/// length; otherwise they are ray-parameter values.
+/// 
+/// @return kd3_error_t
 KD3$(error_t) KD3$(tree_query_ray_distance)(const KD3$(tree_t) *tree,
                                             const KD3$(scalar_t) ro[KD3_DIMENSIONS],
                                             const KD3$(scalar_t) rd[KD3_DIMENSIONS],
@@ -243,25 +218,19 @@ KD3$(error_t) KD3$(tree_query_ray_distance)(const KD3$(tree_t) *tree,
                                             KD3$(scalar_t) radius,
                                             KD3$(distance_t) *out);
 
-/**
- * @brief Return a default glsl_config_t populated from the
- * compile-time KD3_* macros (D, leaf_size, has_payload, etc.).
- */
+/// @brief Return a default glsl_config_t populated from the
+/// compile-time KD3_* macros (D, leaf_size, has_payload, etc.).
 KD3$(glsl_config_t) KD3$(glsl_default_config)(void);
 
-/**
- * @brief Generate a GLSL shader string for the given configuration.
- *
- * @param config Pointer to a populated glsl_config_t.
- * @return Heap-allocated null-terminated string (must be freed with kd3_free_string).
- */
+/// @brief Generate a GLSL shader string for the given configuration.
+///
+/// @param config Pointer to a populated glsl_config_t.
+/// @return Heap-allocated null-terminated string (must be freed with kd3_free_string).
 char *KD3$(glsl_generate_string)(const KD3$(glsl_config_t) *config);
 
-/**
- * @brief Free a string returned by kd3_glsl_generate_string.
- *
- * @param str Pointer returned by kd3_glsl_generate_string.
- */
+
+/// @brief Free a string returned by kd3_glsl_generate_string.
+/// @param str Pointer returned by kd3_glsl_generate_string. 
 void KD3$(free_string)(char *str);
 
 
@@ -272,6 +241,7 @@ void KD3$(free_string)(char *str);
 #ifdef KD3_CXX_IMPL
 #include <kd3/kd3.hpp>
 #include <kd3/glsl.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
@@ -285,6 +255,20 @@ constexpr kd3::cfg_t cfg{
 
 using Tree = kd3::KdTree<kd3::limits<KD3_BASE_TYPE, KD3_DIMENSIONS, KD3_DISTANCE_TYPE, KD3_PAYLOAD_TYPE>, cfg>;
 
+// The C ABI views point/knn arrays as the corresponding C++ structs.
+static_assert(sizeof(KD3$(point_t)) == sizeof(Tree::FatPoint),
+              "kd3 C API: point_t must match FatPoint layout");
+static_assert(alignof(KD3$(point_t)) == alignof(Tree::FatPoint),
+              "kd3 C API: point_t must match FatPoint alignment");
+static_assert(offsetof(KD3$(point_t), payload_id) == offsetof(Tree::FatPoint, payload_id),
+              "kd3 C API: point_t payload offset must match FatPoint");
+static_assert(sizeof(KD3$(knn_result_t)) == sizeof(Tree::KnnResult),
+              "kd3 C API: knn_result_t must match KnnResult layout");
+static_assert(alignof(KD3$(knn_result_t)) == alignof(Tree::KnnResult),
+              "kd3 C API: knn_result_t must match KnnResult alignment");
+static_assert(offsetof(KD3$(knn_result_t), payload_id) == offsetof(Tree::KnnResult, payload_id),
+              "kd3 C API: knn_result_t payload offset must match KnnResult");
+
 namespace {
     /**
      * @brief Helper to hold the C++ object while exposing a C‑compatible opaque pointer
@@ -295,7 +279,7 @@ namespace {
     };
 }
 
-KD3$(tree_t) *KD3$(tree_create)(const KD3$(point_t) *points,
+KD3$(tree_t) *KD3$(tree_create)(KD3$(point_t) *points,
                                 size_t npoints,
                                 KD3$(error_t) *error)
 {
@@ -303,13 +287,9 @@ KD3$(tree_t) *KD3$(tree_create)(const KD3$(point_t) *points,
         if (error) *error = KD3$(EmptyInput);
         return nullptr;
     }
-    
-    // Convert C points to the C++ type (no allocation, just a view)
-    std::span<const Tree::FatPoint> span((const Tree::FatPoint*)points, npoints);
 
-    // Casting away const since KdTree::build mutates the array to sort it. 
-    // This maintains the original behavior where the C array was mutated.
-    auto maybe = Tree::build(std::span<Tree::FatPoint>(const_cast<Tree::FatPoint*>(span.data()), span.size()));
+    std::span<Tree::FatPoint> span(reinterpret_cast<Tree::FatPoint*>(points), npoints);
+    auto maybe = Tree::build(span);
     if (!maybe) {
         if (error) *error = (KD3$(error_t))maybe.error();
         return nullptr;
@@ -461,14 +441,15 @@ char *KD3$(glsl_generate_string)(const KD3$(glsl_config_t) *config) {
     dyn.simd_parallelism = config->simd_parallelism;
 
     std::string result = kd3::generate_glsl_dyn(dyn);
-    char *buf = new char[result.size() + 1];
+    char *buf = static_cast<char*>(std::malloc(result.size() + 1));
+    if (!buf) return nullptr;
     std::memcpy(buf, result.data(), result.size());
     buf[result.size()] = '\0';
     return buf;
 }
 
 void KD3$(free_string)(char *str) {
-    delete[] str;
+    std::free(str);
 }
 
 #undef KD3_CXX_IMPL

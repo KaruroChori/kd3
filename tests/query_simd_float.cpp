@@ -56,9 +56,9 @@ static void cross_check(const std::vector<typename Limits::point_t>& coords, std
 }  // namespace
 
 TEST_CASE("simd: 1-NN matches brute force across configs") {
-    using T_plain = Simd<Limits3, {.leaf_size = 8}>;
+    using T_plain = Simd<Limits3, {.leaf_size = 8, .has_aabb = false}>;
     using T_aabb = Simd<Limits3, {.leaf_size = 8, .has_aabb = true}>;
-    using T_leaves1 = Simd<Limits3, {.leaf_size = 1}>;
+    using T_leaves1 = Simd<Limits3, {.leaf_size = 1, .has_aabb = false}>;
     using T_leaves64 = Simd<Limits3, {.leaf_size = 64, .has_aabb = true}>;
 
     std::mt19937 g(1);
@@ -73,7 +73,7 @@ TEST_CASE("simd: 1-NN matches brute force across configs") {
 }
 
 TEST_CASE("simd: k-NN matches brute force across configs and k") {
-    using T_plain = Simd<Limits3, {.leaf_size = 16}>;
+    using T_plain = Simd<Limits3, {.leaf_size = 16, .has_aabb = false}>;
     using T_aabb = Simd<Limits3, {.leaf_size = 16, .has_aabb = true}>;
 
     std::mt19937 g(2);
@@ -88,7 +88,7 @@ TEST_CASE("simd: k-NN matches brute force across configs and k") {
 }
 
 TEST_CASE("simd: filtered 1-NN and k-NN match brute force") {
-    using T_plain = Simd<Limits3, {.leaf_size = 16}>;
+    using T_plain = Simd<Limits3, {.leaf_size = 16, .has_aabb = false}>;
     using T_aabb = Simd<Limits3, {.leaf_size = 8, .has_aabb = true}>;
 
     auto accept = [](std::uint32_t id, const auto& target) {
@@ -126,7 +126,7 @@ TEST_CASE("simd: 6D CPU queries match brute force") {
 }
 
 TEST_CASE("simd: distance2 (payload-free) matches brute force") {
-    using T = Simd<Limits3, {.leaf_size = 16, .has_payload = kd3::cfg_t::has_payload_t::NONE}>;
+    using T = Simd<Limits3, {.leaf_size = 16, .has_payload = kd3::cfg_t::has_payload_t::NONE, .has_aabb = false}>;
     std::mt19937 g(3);
     auto c = kd3test::make_coords<3>(g, 777);
     auto q = kd3test::make_coords<3>(g, 100);
@@ -134,7 +134,7 @@ TEST_CASE("simd: distance2 (payload-free) matches brute force") {
 }
 
 TEST_CASE("simd: ray queries match brute force (radius 0 and >0)") {
-    using T_plain = Simd<Limits3, {.leaf_size = 8}>;
+    using T_plain = Simd<Limits3, {.leaf_size = 8, .has_aabb = false}>;
     using T_aabb = Simd<Limits3, {.leaf_size = 8, .has_aabb = true}>;
     std::mt19937 g(4);
     auto c = kd3test::make_coords<3>(g, 500);
@@ -142,6 +142,12 @@ TEST_CASE("simd: ray queries match brute force (radius 0 and >0)") {
     kd3test::run_ray<T_aabb::Tree, T_aabb::View>(c, g, 400, 0.0f);
     kd3test::run_ray<T_plain::Tree, T_plain::View>(c, g, 400, 5.0f);
     kd3test::run_ray<T_aabb::Tree, T_aabb::View>(c, g, 400, 5.0f);
+
+    auto accept = [](std::uint32_t id, const auto& ro, const auto& rd) {
+        return (id % 3u) != 0u || ro[0] + rd[0] >= 0.0f;
+    };
+    kd3test::run_ray_if<T_plain::Tree, T_plain::View>(c, g, 300, 0.0f, accept);
+    kd3test::run_ray_if<T_aabb::Tree, T_aabb::View>(c, g, 300, 5.0f, accept);
 }
 
 TEST_CASE("simd: dimensionality 2D and 4D 1-NN match brute force") {
@@ -184,7 +190,7 @@ TEST_CASE("simd: results agree with the scalar view") {
     for (std::size_t n : {1u, 50u, 2000u}) {
         auto c3 = kd3test::make_coords<3>(g, n);
         cross_check<Limits3, {.leaf_size = 32, .has_aabb = true}>(c3, g, 40, 8);
-        cross_check<Limits3, {.leaf_size = 16}>(c3, g, 40, 4);
+        cross_check<Limits3, {.leaf_size = 16, .has_aabb = false}>(c3, g, 40, 4);
         auto c2 = kd3test::make_coords<2>(g, n);
         cross_check<Limits2, {.leaf_size = 64, .has_aabb = true}>(c2, g, 40, 8);
     }
@@ -222,7 +228,7 @@ static void fuzz_scenarios(std::uint32_t seed, int iters, std::size_t max_n) {
 }
 
 TEST_CASE("simd fuzz: differential vs brute force (leaf 8)") {
-    fuzz_scenarios<Limits3, {.leaf_size = 8}>(0xC0FFEEu, 150, 700);
+    fuzz_scenarios<Limits3, {.leaf_size = 8, .has_aabb = false}>(0xC0FFEEu, 150, 700);
 }
 
 TEST_CASE("simd fuzz: differential vs brute force (leaf 1, aabb)") {
@@ -234,7 +240,7 @@ TEST_CASE("simd fuzz: differential 2D (leaf 32, aabb)") {
 }
 
 TEST_CASE("simd fuzz: differential 4D (leaf 16)") {
-    fuzz_scenarios<Limits4, {.leaf_size = 16}>(0xABCDu, 120, 500);
+    fuzz_scenarios<Limits4, {.leaf_size = 16, .has_aabb = false}>(0xABCDu, 120, 500);
 }
 
 #endif

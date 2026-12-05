@@ -1,12 +1,9 @@
-/**
- * @author karurochari
- * @brief A very condensed demo to show how this kd-tree can be used for rendering a point of clouds.
- * @version 0.1
- * @date 2026-05-07
- * 
- * @copyright Copyright (c) 2026
- * 
- */
+/// @author karurochari
+/// @brief A very condensed demo to show how this kd-tree can be used for rendering a point of clouds.
+/// @version 0.1
+/// @date 2026-05-07
+/// 
+/// @copyright Copyright (c) 2026
 
 // Suggestion for the user, cap OMP_NUM_THREADS below the logical core count.
 // Else the render/upload threads will be starved.

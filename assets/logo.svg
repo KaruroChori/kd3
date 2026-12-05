@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="kd3-title">
+  <title id="kd3-title">kd3</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0e1828"/>
+      <stop offset="1" stop-color="#070b12"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.08" r="0.9">
+      <stop offset="0" stop-color="#4e9cff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#4e9cff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="#4e9cff" stroke-width="1.6"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#glow)"/>
+  <rect x="5.5" y="5.5" width="53" height="53" rx="11" fill="none" stroke="#4e9cff" stroke-opacity="0.12"/>
+
+  <!-- recursive kd partitions -->
+  <g fill="none" stroke="#4e9cff" stroke-linecap="round">
+    <path d="M36 9v46" stroke-opacity="0.9" stroke-width="1.8"/>
+    <path d="M9 26h27" stroke-opacity="0.55" stroke-width="1.4"/>
+    <path d="M36 43h19" stroke-opacity="0.55" stroke-width="1.4"/>
+    <path d="M22 26v29" stroke-opacity="0.35" stroke-width="1.1"/>
+    <path d="M36 17h19" stroke-opacity="0.25" stroke-width="1"/>
+    <path d="M9 17h13" stroke-opacity="0.22" stroke-width="1"/>
+    <path d="M46 9v34" stroke-opacity="0.32" stroke-width="1.1"/>
+    <path d="M36 51h19" stroke-opacity="0.22" stroke-width="1"/>
+  </g>
+
+  <!-- data points -->
+  <g fill="#4e9cff">
+    <circle cx="15" cy="15" r="1.9"/>
+    <circle cx="28" cy="20" r="1.7"/>
+    <circle cx="15" cy="36" r="1.8"/>
+    <circle cx="29" cy="47" r="1.7"/>
+    <circle cx="15" cy="48" r="1.6"/>
+    <circle cx="42" cy="14" r="1.7"/>
+    <circle cx="50" cy="29" r="1.8"/>
+    <circle cx="42" cy="37" r="1.6"/>
+    <circle cx="50" cy="52" r="1.6"/>
+  </g>
+
+  <!-- nearest-neighbour highlight -->
+  <g>
+    <circle cx="44" cy="47" r="6" fill="none" stroke="#ffb454" stroke-opacity="0.35" stroke-dasharray="1.5 2"/>
+    <line x1="44" y1="47" x2="50" y2="52" stroke="#ffb454" stroke-opacity="0.35" stroke-width="1"/>
+    <circle cx="44" cy="47" r="3" fill="#ffb454"/>
+  </g>
+</svg>

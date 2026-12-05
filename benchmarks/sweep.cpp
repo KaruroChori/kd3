@@ -1,15 +1,12 @@
-/**
- * @file sweep.cpp
- * @author not me
- * @brief Parametric leaf-size sweep across kd3 tree configurations.
- * @date 2026-05-07
- *
- * Runs a leaf-size x tree-size characterization sweep for any subset of the
- * four benchmarked configurations (base / aabb / fast / fast-aabb), reporting
- * query latency percentiles and build times to kd3_sweep_report.html.
- *
- * Usage: xmake run sweep [--configs=base,aabb,fast,fast-aabb] [--quick]
- */
+/// @author not me
+/// @brief Parametric leaf-size sweep across kd3 tree configurations.
+/// @date 2026-05-07
+///
+/// Runs a leaf-size x tree-size characterization sweep for any subset of the
+/// four benchmarked configurations (base / aabb / fast / fast-aabb), reporting
+/// query latency percentiles and build times to kd3_sweep_report.html.
+///
+/// Usage: xmake run sweep [--configs=base,aabb,fast,fast-aabb] [--quick]
 
 #include <vector>
 #include <chrono>
