@@ -245,7 +245,7 @@ There is no good reason for us to build and distribute binary releases of this l
 Feel free to contact me if you need a different arrangement for your application.
 
 [^1]: Yes you are allowed to throw up.
-[^2]: Unlike most of my other projects, GPU support here is via a custom GLSL implementation and OpenGL context, but it might not be the [best choice](./docs/gpu-cheatsheet.md) 😊.
+[^2]: Unlike most of my other projects, GPU support here is via a custom GLSL implementation and OpenGL context, but it might be not the [best choice](./docs/gpu-cheatsheet.md) 😊.
 [^3]: The plan is to avoid shipping glsl files to be imported, but to add a script (also invokable via CLI) to generate them, so to allow more freedom in integration.
-[^4]: Experimental! And less configurable compared to the implementation on host. It is possible this will break in future releases as I might be interested exporing [slang](https://shader-slang.org/). It can be compiled to spirv via [glslc]() and run on vulkan for a significant boost in performance on some platforms.
+[^4]: Experimental! And less configurable compared to the implementation on host. It is possible this will break in future releases as I might be interested exporing [slang](https://shader-slang.org/). It can be compiled to spirv via [glslc](https://github.com/google/shaderc) and run on vulkan for a significant boost in performance on some platforms.
 [^5]: The dataset is sourced externally and converted before in a more raw binary for consumption.
