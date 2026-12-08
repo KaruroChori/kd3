@@ -97,7 +97,8 @@ target("c-interface")
 
 target("tests")
     set_kind("binary")
-    add_files("tests/main.cpp", "tests/build.cpp", "tests/query_scalar_float.cpp", "tests/c_api.cpp")
+    add_files("tests/main.cpp", "tests/build.cpp", "tests/query_scalar_float.cpp",
+              "tests/query_range.cpp", "tests/c_api.cpp")
     add_includedirs("include", {public=true})
     add_packages(omp_package)
     add_packages("doctest")
@@ -198,6 +199,21 @@ target("sweep")
         -- Instruct the compiler to use AVX and fast-math to ensure auto-vectorization
         if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
     end
+    set_default(false)
+
+-- Box vs sphere range-query microbenchmark. The decisive comparison is the
+-- dedicated sphere against a box filter over the sphere AABB.
+target("range-micro")
+    set_kind("binary")
+    add_files("benchmarks/range_micro.cpp")
+    add_includedirs("include", {public=true})
+    add_packages(omp_package)
+    if is_mode("release") then
+        set_optimize("fastest")
+        if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+    end
+    -- Write the HTML report next to the project, not inside the build tree.
+    set_rundir(os.projectdir())
     set_default(false)
 
 -- Option that allows to build the UI demos, disabled by default to avoid unwanted extra dependencies

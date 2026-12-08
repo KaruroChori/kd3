@@ -164,6 +164,7 @@ public:
     using RayHit = typename Limits::RayHit;
     using FatPoint = typename Limits::FatPoint;
     using KnnResult = typename Limits::KnnResult;
+    using RangeResult = typename Limits::RangeResult;
 
     using ScalarView = KdTreeView<Limits, _cfg>;
     using LeafBucket = typename ScalarView::LeafBucket;
@@ -741,6 +742,90 @@ public:
     query_knn_if_inline(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
         return knn_impl_if(target, buffer, accept);
     }
+
+    /// @name Range queries
+    ///
+    /// Currently delegated to the scalar view; the range leaf scan is not yet
+    /// specialized for this backend. Correctness and API are identical.
+    /// @{
+
+    template <class Visit>
+    std::expected<size_t, error_t>
+    query_box_visit(const point_t bmin, const point_t bmax, Visit&& visit) const noexcept {
+        return as_scalar().query_box_visit(bmin, bmax, static_cast<Visit&&>(visit));
+    }
+
+    template <class Visit, class Accept>
+    std::expected<size_t, error_t>
+    query_box_visit_if(const point_t bmin, const point_t bmax, Visit&& visit,
+                       Accept&& accept) const noexcept {
+        return as_scalar().query_box_visit_if(bmin, bmax, static_cast<Visit&&>(visit),
+                                              static_cast<Accept&&>(accept));
+    }
+
+    std::expected<RangeResult, error_t>
+    query_box(const point_t bmin, const point_t bmax, std::span<payload_t> out) const noexcept {
+        return as_scalar().query_box(bmin, bmax, out);
+    }
+
+    KD3_INLINE std::expected<RangeResult, error_t>
+    query_box_inline(const point_t bmin, const point_t bmax, std::span<payload_t> out) const noexcept {
+        return as_scalar().query_box_inline(bmin, bmax, out);
+    }
+
+    template <class Accept>
+    std::expected<RangeResult, error_t>
+    query_box_if(const point_t bmin, const point_t bmax, std::span<payload_t> out,
+                 Accept&& accept) const noexcept {
+        return as_scalar().query_box_if(bmin, bmax, out, static_cast<Accept&&>(accept));
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t>
+    query_box_if_inline(const point_t bmin, const point_t bmax, std::span<payload_t> out,
+                        Accept&& accept) const noexcept {
+        return as_scalar().query_box_if_inline(bmin, bmax, out, static_cast<Accept&&>(accept));
+    }
+
+    template <class Visit>
+    std::expected<size_t, error_t>
+    query_sphere_visit(const point_t center, scalar_t radius, Visit&& visit) const noexcept {
+        return as_scalar().query_sphere_visit(center, radius, static_cast<Visit&&>(visit));
+    }
+
+    template <class Visit, class Accept>
+    std::expected<size_t, error_t>
+    query_sphere_visit_if(const point_t center, scalar_t radius, Visit&& visit,
+                          Accept&& accept) const noexcept {
+        return as_scalar().query_sphere_visit_if(center, radius, static_cast<Visit&&>(visit),
+                                                 static_cast<Accept&&>(accept));
+    }
+
+    std::expected<RangeResult, error_t>
+    query_sphere(const point_t center, scalar_t radius, std::span<payload_t> out) const noexcept {
+        return as_scalar().query_sphere(center, radius, out);
+    }
+
+    KD3_INLINE std::expected<RangeResult, error_t>
+    query_sphere_inline(const point_t center, scalar_t radius, std::span<payload_t> out) const noexcept {
+        return as_scalar().query_sphere_inline(center, radius, out);
+    }
+
+    template <class Accept>
+    std::expected<RangeResult, error_t>
+    query_sphere_if(const point_t center, scalar_t radius, std::span<payload_t> out,
+                    Accept&& accept) const noexcept {
+        return as_scalar().query_sphere_if(center, radius, out, static_cast<Accept&&>(accept));
+    }
+
+    template <class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t>
+    query_sphere_if_inline(const point_t center, scalar_t radius, std::span<payload_t> out,
+                           Accept&& accept) const noexcept {
+        return as_scalar().query_sphere_if_inline(center, radius, out, static_cast<Accept&&>(accept));
+    }
+
+    /// @}
 
 private:
     template <bool WithPayload>

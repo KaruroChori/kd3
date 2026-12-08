@@ -216,6 +216,57 @@ TEST_CASE("simd: results agree with the scalar view") {
     }
 }
 
+TEST_CASE("simd: range queries agree with scalar view") {
+    using T = Simd<Limits3, {.leaf_size = 8, .has_aabb = true}>;
+    std::mt19937 g(31);
+    auto c = kd3test::make_coords<3>(g, 900);
+    auto b = kd3test::build_pair<T::Tree, T::View>(c);
+    REQUIRE(b.has_value());
+    auto scalar = b->tree.view_scalar();
+    const auto& simd = b->view;
+
+    using P = typename T::View::point_t;
+    std::uniform_real_distribution<float> u(-1200.0f, 1200.0f);
+    std::uniform_real_distribution<float> e(0.0f, 300.0f);
+    std::vector<std::uint32_t> a(c.size()), d(c.size());
+
+    for (int iter = 0; iter < 40; ++iter) {
+        P bmin{}, bmax{}, center{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float x = u(g);
+            const float h = e(g);
+            bmin[k] = x - h;
+            bmax[k] = x + h;
+            center[k] = u(g);
+        }
+        const float radius = e(g);
+
+        auto ba = scalar.query_box(bmin, bmax, a);
+        auto bd = simd.query_box(bmin, bmax, d);
+        REQUIRE(ba.has_value());
+        REQUIRE(bd.has_value());
+        CHECK(ba->matches == bd->matches);
+        CHECK(ba->written == bd->written);
+        std::vector<std::uint32_t> va(a.begin(), a.begin() + ba->written);
+        std::vector<std::uint32_t> vd(d.begin(), d.begin() + bd->written);
+        std::sort(va.begin(), va.end());
+        std::sort(vd.begin(), vd.end());
+        CHECK(va == vd);
+
+        auto sa = scalar.query_sphere(center, radius, a);
+        auto sd = simd.query_sphere(center, radius, d);
+        REQUIRE(sa.has_value());
+        REQUIRE(sd.has_value());
+        CHECK(sa->matches == sd->matches);
+        CHECK(sa->written == sd->written);
+        std::vector<std::uint32_t> wa(a.begin(), a.begin() + sa->written);
+        std::vector<std::uint32_t> wd(d.begin(), d.begin() + sd->written);
+        std::sort(wa.begin(), wa.end());
+        std::sort(wd.begin(), wd.end());
+        CHECK(wa == wd);
+    }
+}
+
 template <class Limits, kd3::cfg_t Cfg>
 static void fuzz_scenarios(std::uint32_t seed, int iters, std::size_t max_n) {
     using Tree = kd3::KdTree<Limits, Cfg>;

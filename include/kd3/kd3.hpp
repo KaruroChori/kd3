@@ -64,10 +64,12 @@ public:
     using limits_t = Limits;
     using scalar_t = Limits::scalar_t;
     using distance_t = Limits::distance_t;
+    using payload_t = Limits::payload_t;
     using point_t = Limits::point_t;
     using RayHit = Limits::RayHit;
     using FatPoint = Limits::FatPoint;
     using KnnResult = Limits::KnnResult;
+    using RangeResult = Limits::RangeResult;
     using LeafBucket = KdTreeView<Limits,cfg>::LeafBucket;
     using NodeBox = KdTreeView<Limits,cfg>::NodeBox;
     using error_t = KdTreeView<Limits,cfg>::error_t;
@@ -434,6 +436,74 @@ public:
     template <class Accept>
     KD3_INLINE std::expected<std::span<KnnResult>, error_t> query_knn_if_inline(const point_t target, std::span<KnnResult> buffer, Accept&& accept) const noexcept {
         return view().query_knn_if_inline(target, buffer, accept);
+    }
+
+    /// @brief Forwarding wrapper for `query_box_visit`.
+    template <class Visit>
+    KD3_INLINE std::expected<size_t, error_t> query_box_visit(const point_t bmin, const point_t bmax, Visit&& visit) const noexcept {
+        return view().query_box_visit(bmin, bmax, static_cast<Visit&&>(visit));
+    }
+
+    /// @brief Forwarding wrapper for `query_box_visit_if`.
+    template <class Visit, class Accept>
+    KD3_INLINE std::expected<size_t, error_t> query_box_visit_if(const point_t bmin, const point_t bmax, Visit&& visit, Accept&& accept) const noexcept {
+        return view().query_box_visit_if(bmin, bmax, static_cast<Visit&&>(visit), static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Forwarding wrapper for `query_box`.
+    KD3_INLINE std::expected<RangeResult, error_t> query_box(const point_t bmin, const point_t bmax, std::span<payload_t> out) const noexcept {
+        return view().query_box(bmin, bmax, out);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_box`.
+    KD3_INLINE std::expected<RangeResult, error_t> query_box_inline(const point_t bmin, const point_t bmax, std::span<payload_t> out) const noexcept {
+        return view().query_box_inline(bmin, bmax, out);
+    }
+
+    /// @brief Forwarding wrapper for `query_box_if`.
+    template <class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t> query_box_if(const point_t bmin, const point_t bmax, std::span<payload_t> out, Accept&& accept) const noexcept {
+        return view().query_box_if(bmin, bmax, out, static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_box_if`.
+    template <class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t> query_box_if_inline(const point_t bmin, const point_t bmax, std::span<payload_t> out, Accept&& accept) const noexcept {
+        return view().query_box_if_inline(bmin, bmax, out, static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Forwarding wrapper for `query_sphere_visit`.
+    template <class Visit>
+    KD3_INLINE std::expected<size_t, error_t> query_sphere_visit(const point_t center, scalar_t radius, Visit&& visit) const noexcept {
+        return view().query_sphere_visit(center, radius, static_cast<Visit&&>(visit));
+    }
+
+    /// @brief Forwarding wrapper for `query_sphere_visit_if`.
+    template <class Visit, class Accept>
+    KD3_INLINE std::expected<size_t, error_t> query_sphere_visit_if(const point_t center, scalar_t radius, Visit&& visit, Accept&& accept) const noexcept {
+        return view().query_sphere_visit_if(center, radius, static_cast<Visit&&>(visit), static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Forwarding wrapper for `query_sphere`.
+    KD3_INLINE std::expected<RangeResult, error_t> query_sphere(const point_t center, scalar_t radius, std::span<payload_t> out) const noexcept {
+        return view().query_sphere(center, radius, out);
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_sphere`.
+    KD3_INLINE std::expected<RangeResult, error_t> query_sphere_inline(const point_t center, scalar_t radius, std::span<payload_t> out) const noexcept {
+        return view().query_sphere_inline(center, radius, out);
+    }
+
+    /// @brief Forwarding wrapper for `query_sphere_if`.
+    template <class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t> query_sphere_if(const point_t center, scalar_t radius, std::span<payload_t> out, Accept&& accept) const noexcept {
+        return view().query_sphere_if(center, radius, out, static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Force-inlined forwarding wrapper for `query_sphere_if`.
+    template <class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t> query_sphere_if_inline(const point_t center, scalar_t radius, std::span<payload_t> out, Accept&& accept) const noexcept {
+        return view().query_sphere_if_inline(center, radius, out, static_cast<Accept&&>(accept));
     }
 
     /// @}

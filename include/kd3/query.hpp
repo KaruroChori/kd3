@@ -7,6 +7,7 @@
 /// @copyright Copyright (c) 2026
 
 #include <limits>
+#include <cstddef>
 #include <cstdint>
 #include <bit>
 #include <concepts>
@@ -175,6 +176,16 @@ struct limits{
         bool operator<(const KnnResult& o) const { return dist_sq < o.dist_sq; }
     };
 
+    /// @brief Outcome of a buffered range query.
+    ///
+    /// `matches` is the total number of points in the region, regardless of the
+    /// caller buffer size. `written` is `min(matches, buffer.size())`, so a
+    /// truncated result is always detectable (`written < matches`).
+    struct RangeResult {
+        size_t matches;
+        size_t written;
+    };
+
     constexpr static scalar_t INF = INF_v<scalar_t>();
     constexpr static distance_t INF2 = INF2_v<distance_t>();
     constexpr static payload_t INF_IDX = INF_IDX_v<payload_t>();
@@ -228,6 +239,126 @@ inline constexpr bool valid_cfg = [] {
     return true;
 }();
 
+/// @brief Axis-aligned hyper-box region for range queries.
+///
+/// Inclusive on every axis: a point is contained when `bmin[d] <= p[d] <= bmax[d]`.
+template <class Limits>
+struct BoxRegion {
+    using scalar_t = typename Limits::scalar_t;
+    using distance_t = typename Limits::distance_t;
+    using point_t = typename Limits::point_t;
+
+    point_t bmin;
+    point_t bmax;
+
+    KD3_INLINE bool empty() const noexcept {
+        for (size_t d = 0; d < Limits::D; ++d)
+            if (bmin[d] > bmax[d]) return true;
+        return false;
+    }
+
+    KD3_INLINE bool contains(const point_t& p) const noexcept {
+        bool inside = true;
+        for (size_t d = 0; d < Limits::D; ++d)
+            inside = inside & (p[d] >= bmin[d]) & (p[d] <= bmax[d]);
+        return inside;
+    }
+
+    /// @brief SoA leaf filter: mark every point of the bucket inside the box.
+    ///
+    /// Branchless per axis (bitwise `&`, no early exits) so the compiler can
+    /// vectorise across the leaf's points, matching the sphere leaf path.
+    template <size_t N, class Bucket>
+    KD3_INLINE void mark(const Bucket& b, bool (&ok)[N]) const noexcept {
+        for (size_t i = 0; i < N; ++i) ok[i] = true;
+        for (size_t d = 0; d < Limits::D; ++d) {
+            const scalar_t lo = bmin[d];
+            const scalar_t hi = bmax[d];
+            for (size_t i = 0; i < N; ++i)
+                ok[i] = ok[i] & (b.coords[d][i] >= lo) & (b.coords[d][i] <= hi);
+        }
+    }
+
+    template <class NodeBox>
+    KD3_INLINE bool intersects(const NodeBox& b) const noexcept {
+        for (size_t d = 0; d < Limits::D; ++d)
+            if (bmax[d] < b.minc[d] || bmin[d] > b.maxc[d]) return false;
+        return true;
+    }
+
+    KD3_INLINE distance_t bounds_lo(size_t d) const noexcept {
+        return static_cast<distance_t>(bmin[d]);
+    }
+    KD3_INLINE distance_t bounds_hi(size_t d) const noexcept {
+        return static_cast<distance_t>(bmax[d]);
+    }
+};
+
+/// @brief Euclidean hyper-sphere region for range queries.
+///
+/// Inclusive boundary: a point is contained when `||p - center||^2 <= radius^2`.
+/// Subtree pruning uses the exact sphere-vs-AABB distance, not the sphere's
+/// bounding box, so this is strictly tighter than a box filter over the AABB.
+template <class Limits>
+struct SphereRegion {
+    using scalar_t = typename Limits::scalar_t;
+    using distance_t = typename Limits::distance_t;
+    using point_t = typename Limits::point_t;
+
+    point_t center;
+    scalar_t radius;
+    distance_t radius_sq;
+
+    KD3_INLINE bool empty() const noexcept { return radius < scalar_t{}; }
+
+    KD3_INLINE bool contains(const point_t& p) const noexcept {
+        distance_t total = {};
+        for (size_t d = 0; d < Limits::D; ++d) {
+            const distance_t diff =
+                static_cast<distance_t>(p[d]) - static_cast<distance_t>(center[d]);
+            total += diff * diff;
+        }
+        return total <= radius_sq;
+    }
+
+    /// @brief SoA leaf filter: squared distance per point, then threshold.
+    ///
+    /// Axis-major accumulation over the bucket, mirroring the k-NN leaf scan.
+    template <size_t N, class Bucket>
+    KD3_INLINE void mark(const Bucket& b, bool (&ok)[N]) const noexcept {
+        distance_t dists[N] = {};
+        for (size_t d = 0; d < Limits::D; ++d) {
+            const distance_t c = static_cast<distance_t>(center[d]);
+            for (size_t i = 0; i < N; ++i) {
+                const distance_t diff = static_cast<distance_t>(b.coords[d][i]) - c;
+                dists[i] += diff * diff;
+            }
+        }
+        for (size_t i = 0; i < N; ++i) ok[i] = dists[i] <= radius_sq;
+    }
+
+    template <class NodeBox>
+    KD3_INLINE bool intersects(const NodeBox& b) const noexcept {
+        distance_t total = {};
+        for (size_t d = 0; d < Limits::D; ++d) {
+            const distance_t v = static_cast<distance_t>(center[d]);
+            const distance_t diff =
+                max(max(static_cast<distance_t>(b.minc[d]) - v,
+                        v - static_cast<distance_t>(b.maxc[d])),
+                    distance_t{});
+            total += diff * diff;
+        }
+        return total <= radius_sq;
+    }
+
+    KD3_INLINE distance_t bounds_lo(size_t d) const noexcept {
+        return static_cast<distance_t>(center[d]) - static_cast<distance_t>(radius);
+    }
+    KD3_INLINE distance_t bounds_hi(size_t d) const noexcept {
+        return static_cast<distance_t>(center[d]) + static_cast<distance_t>(radius);
+    }
+};
+
 }  // namespace detail
 
 /// @brief Non-owning view of a kd-tree, capable of querying and device offload.
@@ -248,6 +379,7 @@ public:
     using RayHit = Limits::RayHit;
     using FatPoint = Limits::FatPoint;
     using KnnResult = Limits::KnnResult;
+    using RangeResult = Limits::RangeResult;
 
     constexpr static cfg_t cfg = _cfg;
     static_assert(detail::valid_cfg<_cfg, Limits>);
@@ -448,6 +580,144 @@ protected:
             total += diff * diff;
         }
         return total;
+    }
+
+    /// @brief Invoke a range-query sink; a `bool` return means "continue".
+    template <class Sink>
+    KD3_INLINE static bool invoke_sink(Sink& sink, payload_t id, const point_t& p) noexcept {
+        using result_t = std::invoke_result_t<Sink&, payload_t, const point_t&>;
+        if constexpr (std::is_same_v<std::remove_cvref_t<result_t>, bool>) {
+            return sink(id, p);
+        } else {
+            sink(id, p);
+            return true;
+        }
+    }
+
+    /// @brief Shared range traversal for box / sphere regions.
+    ///
+    /// Prunes with the tight per-subtree AABB when available, else with the
+    /// region bounds against the split plane. Returns the number of points
+    /// reported to the sink (all matches unless the sink stopped early).
+    template <class Region, class Accept, class Sink>
+    KD3_INLINE detail::expected<size_t, error_t>
+    range_impl(const Region& region, Accept&& accept, Sink&& sink) const noexcept {
+        if constexpr (!detail::accept_all_predicate<Accept>
+                      && cfg.has_payload != cfg_t::has_payload_t::INDEX)
+            return detail::unexpected{error_t::NotSupported};
+        if (buckets.empty()) [[unlikely]] return detail::unexpected{error_t::EmptyContainer};
+        if constexpr (requires(const Region& r) { r.empty(); }) {
+            if (region.empty()) return size_t{0};
+        }
+
+        size_t found = 0;
+        bool stopped = false;
+
+        struct RangeNode { index_t idx; };
+        RangeNode stack[cfg.max_stack_depth];
+        index_t stack_sz = 0;
+        stack[stack_sz++] = {0};
+
+        const index_t LEAF_THRESHOLD = static_cast<index_t>(buckets.size() - 1);
+        bool tight = false;
+        if constexpr (cfg.has_aabb)
+            tight = node_boxes.size() >= 2 * buckets.size() - 1;
+
+        while (stack_sz > 0 && !stopped) {
+            const index_t curr = stack[--stack_sz].idx;
+
+            if (tight && !region.intersects(node_boxes[curr])) continue;
+
+            if (curr >= LEAF_THRESHOLD) {
+                const index_t bucket_idx = curr - LEAF_THRESHOLD;
+                const auto& b = buckets[bucket_idx];
+
+                // Region-specific SoA prefilter over the whole leaf. Both box
+                // and sphere provide `mark`, so the per-point geometry test is
+                // branchless and vectorisable across the leaf in either case.
+                bool ok[cfg.leaf_size];
+                if constexpr (requires { region.template mark<cfg.leaf_size>(b, ok); }) {
+                    region.template mark<cfg.leaf_size>(b, ok);
+                } else {
+                    for (size_t i = 0; i < cfg.leaf_size; ++i) {
+                        point_t p;
+                        for (size_t d = 0; d < Limits::D; ++d) p[d] = b.coords[d][i];
+                        ok[i] = region.contains(p);
+                    }
+                }
+
+                for (size_t i = 0; i < cfg.leaf_size; ++i) {
+                    if (!ok[i]) continue;
+
+                    payload_t id = Limits::INF_IDX;
+                    if constexpr (cfg.has_payload == cfg_t::has_payload_t::INDEX) {
+                        if (b.ids[i] == Limits::INF_IDX) continue;
+                        id = b.ids[i];
+                    } else {
+                        if (b.coords[0][i] == Limits::INF) continue;
+                    }
+
+                    point_t p;
+                    for (size_t d = 0; d < Limits::D; ++d) p[d] = b.coords[d][i];
+
+                    if constexpr (!detail::accept_all_predicate<Accept>) {
+                        if (!accept(id, p)) continue;
+                    }
+
+                    ++found;
+                    if (!invoke_sink(sink, id, p)) {
+                        stopped = true;
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            const index_t left = static_cast<index_t>(2 * curr + 1);
+            const index_t right = static_cast<index_t>(2 * curr + 2);
+
+            if (tight) {
+                stack[stack_sz++] = {left};
+                stack[stack_sz++] = {right};
+            } else {
+                const uint16_t dim = get_dim(curr);
+                const scalar_t split = split_vals[curr];
+                const distance_t lo = region.bounds_lo(dim);
+                const distance_t hi = region.bounds_hi(dim);
+                const distance_t split_d = static_cast<distance_t>(split);
+
+                if (hi < split_d) {
+                    stack[stack_sz++] = {left};
+                } else if (lo > split_d) {
+                    stack[stack_sz++] = {right};
+                } else {
+                    stack[stack_sz++] = {right};
+                    stack[stack_sz++] = {left};
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// @brief Buffered range traversal: fills payload ids, reports truncation.
+    template <class Region, class Accept>
+    KD3_INLINE detail::expected<RangeResult, error_t>
+    range_span_impl(const Region& region, detail::span<payload_t> out,
+                    Accept&& accept) const noexcept {
+        if constexpr (cfg.has_payload != cfg_t::has_payload_t::INDEX) {
+            return detail::unexpected{error_t::NotSupported};
+        } else {
+            const size_t cap = out.size();
+            size_t written = 0;
+            auto sink = [&](payload_t id, const point_t&) noexcept {
+                if (written < cap) out[written++] = id;
+                return true;
+            };
+            auto r = range_impl(region, static_cast<Accept&&>(accept), sink);
+            if (!r) return detail::unexpected{r.error()};
+            return RangeResult{*r, written};
+        }
     }
 
     /// @brief Ray-vs-subtree-box slab test; clamps the [t_in_min,t_in_max] interval.
@@ -1235,6 +1505,152 @@ public:
     KD3_INLINE detail::expected<distance_t,error_t>
     query_distance2_if_inline(const point_t target, Accept&& accept) const noexcept {
         return nn1_impl_if<false>(target, accept);
+    }
+
+    /// @name Range queries
+    ///
+    /// Report every point inside a region. `query_box` uses an axis-aligned
+    /// hyper-box; `query_sphere` uses a Euclidean ball and prunes subtrees with
+    /// the exact sphere-vs-AABB distance (tighter than a box filter over the
+    /// sphere's bounding box when `cfg.has_aabb` is enabled).
+    ///
+    /// The buffered forms write payload ids into the caller buffer and return
+    /// `RangeResult{matches, written}` so truncation is detectable. The
+    /// `_visit` forms invoke the caller for every match without a capacity
+    /// limit; the visitor receives `(payload_t id, const point_t& coords)` and
+    /// may return `bool` (false stops traversal). The coordinate reference is
+    /// valid only for the duration of the call.
+    ///
+    /// Span forms require `cfg.has_payload == INDEX`; visitor forms also work
+    /// with `NONE` (passing `Limits::INF_IDX` as the id).
+    /// @{
+
+    /// @brief Visit every point inside an inclusive axis-aligned box.
+    ///
+    /// @param bmin Lower corner (inclusive).
+    /// @param bmax Upper corner (inclusive).
+    /// @param visit Callable `(payload_t, const point_t&)`, optionally returning
+    ///              `bool` (false stops traversal).
+    /// @return Number of points visited, or error.
+    template <class Visit>
+    detail::expected<size_t, error_t>
+    query_box_visit(const point_t bmin, const point_t bmax, Visit&& visit) const noexcept {
+        return range_impl(detail::BoxRegion<Limits>{bmin, bmax}, detail::accept_all,
+                          static_cast<Visit&&>(visit));
+    }
+
+    /// @brief Visit every point inside an inclusive box accepted by a predicate.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`).
+    template <class Visit, class Accept>
+    detail::expected<size_t, error_t>
+    query_box_visit_if(const point_t bmin, const point_t bmax, Visit&& visit,
+                       Accept&& accept) const noexcept {
+        return range_impl(detail::BoxRegion<Limits>{bmin, bmax},
+                          static_cast<Accept&&>(accept), static_cast<Visit&&>(visit));
+    }
+
+    /// @brief Collect payload ids of every point inside an inclusive box.
+    ///
+    /// @param bmin Lower corner (inclusive).
+    /// @param bmax Upper corner (inclusive).
+    /// @param out Caller buffer for matched payload ids.
+    /// @return Total matches and number written (truncated to `out.size()`), or error.
+    detail::expected<RangeResult, error_t>
+    query_box(const point_t bmin, const point_t bmax, detail::span<payload_t> out) const noexcept {
+        return query_box_inline(bmin, bmax, out);
+    }
+
+    /// @brief Force-inlined variant of query_box.
+    KD3_INLINE detail::expected<RangeResult, error_t>
+    query_box_inline(const point_t bmin, const point_t bmax, detail::span<payload_t> out) const noexcept {
+        return range_span_impl(detail::BoxRegion<Limits>{bmin, bmax}, out, detail::accept_all);
+    }
+
+    /// @brief Collect payload ids inside a box, filtered by a predicate.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`).
+    template <class Accept>
+    detail::expected<RangeResult, error_t>
+    query_box_if(const point_t bmin, const point_t bmax, detail::span<payload_t> out,
+                 Accept&& accept) const noexcept {
+        return query_box_if_inline(bmin, bmax, out, static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Force-inlined variant of query_box_if.
+    template <class Accept>
+    KD3_INLINE detail::expected<RangeResult, error_t>
+    query_box_if_inline(const point_t bmin, const point_t bmax, detail::span<payload_t> out,
+                        Accept&& accept) const noexcept {
+        return range_span_impl(detail::BoxRegion<Limits>{bmin, bmax}, out,
+                              static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Visit every point inside an inclusive Euclidean ball.
+    ///
+    /// @param center Sphere center.
+    /// @param radius Sphere radius (negative yields no matches).
+    /// @param visit Callable `(payload_t, const point_t&)`, optionally returning
+    ///              `bool` (false stops traversal).
+    /// @return Number of points visited, or error.
+    template <class Visit>
+    detail::expected<size_t, error_t>
+    query_sphere_visit(const point_t center, scalar_t radius, Visit&& visit) const noexcept {
+        const distance_t r = static_cast<distance_t>(radius);
+        return range_impl(detail::SphereRegion<Limits>{center, radius, r * r},
+                          detail::accept_all, static_cast<Visit&&>(visit));
+    }
+
+    /// @brief Visit every point inside a sphere accepted by a predicate.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`).
+    template <class Visit, class Accept>
+    detail::expected<size_t, error_t>
+    query_sphere_visit_if(const point_t center, scalar_t radius, Visit&& visit,
+                          Accept&& accept) const noexcept {
+        const distance_t r = static_cast<distance_t>(radius);
+        return range_impl(detail::SphereRegion<Limits>{center, radius, r * r},
+                          static_cast<Accept&&>(accept), static_cast<Visit&&>(visit));
+    }
+
+    /// @brief Collect payload ids of every point inside an inclusive ball.
+    ///
+    /// @param center Sphere center.
+    /// @param radius Sphere radius (negative yields no matches).
+    /// @param out Caller buffer for matched payload ids.
+    /// @return Total matches and number written (truncated to `out.size()`), or error.
+    detail::expected<RangeResult, error_t>
+    query_sphere(const point_t center, scalar_t radius, detail::span<payload_t> out) const noexcept {
+        return query_sphere_inline(center, radius, out);
+    }
+
+    /// @brief Force-inlined variant of query_sphere.
+    KD3_INLINE detail::expected<RangeResult, error_t>
+    query_sphere_inline(const point_t center, scalar_t radius,
+                        detail::span<payload_t> out) const noexcept {
+        const distance_t r = static_cast<distance_t>(radius);
+        return range_span_impl(detail::SphereRegion<Limits>{center, radius, r * r}, out,
+                              detail::accept_all);
+    }
+
+    /// @brief Collect payload ids inside a sphere, filtered by a predicate.
+    ///
+    /// Filtering requires payload ids (`cfg.has_payload == INDEX`).
+    template <class Accept>
+    detail::expected<RangeResult, error_t>
+    query_sphere_if(const point_t center, scalar_t radius, detail::span<payload_t> out,
+                    Accept&& accept) const noexcept {
+        return query_sphere_if_inline(center, radius, out, static_cast<Accept&&>(accept));
+    }
+
+    /// @brief Force-inlined variant of query_sphere_if.
+    template <class Accept>
+    KD3_INLINE detail::expected<RangeResult, error_t>
+    query_sphere_if_inline(const point_t center, scalar_t radius, detail::span<payload_t> out,
+                           Accept&& accept) const noexcept {
+        const distance_t r = static_cast<distance_t>(radius);
+        return range_span_impl(detail::SphereRegion<Limits>{center, radius, r * r}, out,
+                              static_cast<Accept&&>(accept));
     }
 
     /// @}
