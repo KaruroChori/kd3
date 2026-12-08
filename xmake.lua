@@ -147,6 +147,21 @@ if custom_simd then
         end
         set_default(false)
 
+    target("range-avx-micro")
+        set_kind("binary")
+        add_files("benchmarks/range_avx.cpp")
+        add_defines("KD3_USE_SIMD_QUERY")
+        add_includedirs("include", {public=true})
+        add_packages(omp_package)
+        if is_arch("x86_64", "i386") then
+            add_cxxflags("-mavx2", "-mfma")
+        end
+        if is_mode("release") then
+            set_optimize("fastest")
+            if has_config("native") then add_cxflags("-ffast-math", "-march=native") end
+        end
+        set_default(false)
+
     target("ray-micro")
         set_kind("binary")
         add_files("benchmarks/ray_micro.cpp")

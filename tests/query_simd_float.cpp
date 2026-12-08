@@ -216,23 +216,22 @@ TEST_CASE("simd: results agree with the scalar view") {
     }
 }
 
-TEST_CASE("simd: range queries agree with scalar view") {
-    using T = Simd<Limits3, {.leaf_size = 8, .has_aabb = true}>;
-    std::mt19937 g(31);
-    auto c = kd3test::make_coords<3>(g, 900);
-    auto b = kd3test::build_pair<T::Tree, T::View>(c);
+template <class Limits, kd3::cfg_t Cfg>
+static void range_cross_check(const std::vector<typename Limits::point_t>& c, std::mt19937& g) {
+    using T = Simd<Limits, Cfg>;
+    auto b = kd3test::build_pair<typename T::Tree, typename T::View>(c);
     REQUIRE(b.has_value());
     auto scalar = b->tree.view_scalar();
     const auto& simd = b->view;
 
-    using P = typename T::View::point_t;
+    using P = typename Limits::point_t;
     std::uniform_real_distribution<float> u(-1200.0f, 1200.0f);
     std::uniform_real_distribution<float> e(0.0f, 300.0f);
     std::vector<std::uint32_t> a(c.size()), d(c.size());
 
     for (int iter = 0; iter < 40; ++iter) {
         P bmin{}, bmax{}, center{};
-        for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t k = 0; k < Limits::D; ++k) {
             const float x = u(g);
             const float h = e(g);
             bmin[k] = x - h;
@@ -265,6 +264,17 @@ TEST_CASE("simd: range queries agree with scalar view") {
         std::sort(wd.begin(), wd.end());
         CHECK(wa == wd);
     }
+}
+
+TEST_CASE("simd: range queries agree with scalar view") {
+    std::mt19937 g(31);
+    auto c3 = kd3test::make_coords<3>(g, 900);
+    range_cross_check<Limits3, {.leaf_size = 8, .has_aabb = true}>(c3, g);
+    range_cross_check<Limits3, {.leaf_size = 32, .has_aabb = true}>(c3, g);
+    range_cross_check<Limits3, {.leaf_size = 16, .has_aabb = false}>(c3, g);
+
+    auto c5 = kd3test::make_coords<5>(g, 600);
+    range_cross_check<kd3::limits<float, 5>, {.leaf_size = 32, .has_aabb = true}>(c5, g);
 }
 
 template <class Limits, kd3::cfg_t Cfg>

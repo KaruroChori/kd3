@@ -745,89 +745,332 @@ public:
 
     /// @name Range queries
     ///
-    /// Currently delegated to the scalar view; the range leaf scan is not yet
-    /// specialized for this backend. Correctness and API are identical.
+    /// AVX2/AVX-512 leaf kernels evaluate the region test in bulk over the SoA
+    /// leaf. Non-float or non-AVX builds fall back to the scalar view.
     /// @{
 
     template <class Visit>
     std::expected<size_t, error_t>
     query_box_visit(const point_t bmin, const point_t bmax, Visit&& visit) const noexcept {
-        return as_scalar().query_box_visit(bmin, bmax, static_cast<Visit&&>(visit));
+        if constexpr (simd_available())
+            return range_impl(detail::BoxRegion<Limits>{bmin, bmax}, detail::accept_all,
+                              static_cast<Visit&&>(visit));
+        else
+            return as_scalar().query_box_visit(bmin, bmax, static_cast<Visit&&>(visit));
     }
 
     template <class Visit, class Accept>
     std::expected<size_t, error_t>
     query_box_visit_if(const point_t bmin, const point_t bmax, Visit&& visit,
                        Accept&& accept) const noexcept {
-        return as_scalar().query_box_visit_if(bmin, bmax, static_cast<Visit&&>(visit),
-                                              static_cast<Accept&&>(accept));
+        if constexpr (simd_available())
+            return range_impl(detail::BoxRegion<Limits>{bmin, bmax},
+                              static_cast<Accept&&>(accept), static_cast<Visit&&>(visit));
+        else
+            return as_scalar().query_box_visit_if(bmin, bmax, static_cast<Visit&&>(visit),
+                                                  static_cast<Accept&&>(accept));
     }
 
     std::expected<RangeResult, error_t>
     query_box(const point_t bmin, const point_t bmax, std::span<payload_t> out) const noexcept {
-        return as_scalar().query_box(bmin, bmax, out);
+        if constexpr (simd_available())
+            return range_span_impl(detail::BoxRegion<Limits>{bmin, bmax}, out,
+                                   detail::accept_all);
+        else
+            return as_scalar().query_box(bmin, bmax, out);
     }
 
     KD3_INLINE std::expected<RangeResult, error_t>
     query_box_inline(const point_t bmin, const point_t bmax, std::span<payload_t> out) const noexcept {
-        return as_scalar().query_box_inline(bmin, bmax, out);
+        return query_box(bmin, bmax, out);
     }
 
     template <class Accept>
     std::expected<RangeResult, error_t>
     query_box_if(const point_t bmin, const point_t bmax, std::span<payload_t> out,
                  Accept&& accept) const noexcept {
-        return as_scalar().query_box_if(bmin, bmax, out, static_cast<Accept&&>(accept));
+        if constexpr (simd_available())
+            return range_span_impl(detail::BoxRegion<Limits>{bmin, bmax}, out,
+                                   static_cast<Accept&&>(accept));
+        else
+            return as_scalar().query_box_if(bmin, bmax, out, static_cast<Accept&&>(accept));
     }
 
     template <class Accept>
     KD3_INLINE std::expected<RangeResult, error_t>
     query_box_if_inline(const point_t bmin, const point_t bmax, std::span<payload_t> out,
                         Accept&& accept) const noexcept {
-        return as_scalar().query_box_if_inline(bmin, bmax, out, static_cast<Accept&&>(accept));
+        return query_box_if(bmin, bmax, out, static_cast<Accept&&>(accept));
     }
 
     template <class Visit>
     std::expected<size_t, error_t>
     query_sphere_visit(const point_t center, scalar_t radius, Visit&& visit) const noexcept {
-        return as_scalar().query_sphere_visit(center, radius, static_cast<Visit&&>(visit));
+        if constexpr (simd_available()) {
+            const distance_t r = static_cast<distance_t>(radius);
+            return range_impl(detail::SphereRegion<Limits>{center, radius, r * r},
+                              detail::accept_all, static_cast<Visit&&>(visit));
+        } else {
+            return as_scalar().query_sphere_visit(center, radius, static_cast<Visit&&>(visit));
+        }
     }
 
     template <class Visit, class Accept>
     std::expected<size_t, error_t>
     query_sphere_visit_if(const point_t center, scalar_t radius, Visit&& visit,
                           Accept&& accept) const noexcept {
-        return as_scalar().query_sphere_visit_if(center, radius, static_cast<Visit&&>(visit),
-                                                 static_cast<Accept&&>(accept));
+        if constexpr (simd_available()) {
+            const distance_t r = static_cast<distance_t>(radius);
+            return range_impl(detail::SphereRegion<Limits>{center, radius, r * r},
+                              static_cast<Accept&&>(accept), static_cast<Visit&&>(visit));
+        } else {
+            return as_scalar().query_sphere_visit_if(center, radius, static_cast<Visit&&>(visit),
+                                                     static_cast<Accept&&>(accept));
+        }
     }
 
     std::expected<RangeResult, error_t>
     query_sphere(const point_t center, scalar_t radius, std::span<payload_t> out) const noexcept {
-        return as_scalar().query_sphere(center, radius, out);
+        if constexpr (simd_available()) {
+            const distance_t r = static_cast<distance_t>(radius);
+            return range_span_impl(detail::SphereRegion<Limits>{center, radius, r * r}, out,
+                                   detail::accept_all);
+        } else {
+            return as_scalar().query_sphere(center, radius, out);
+        }
     }
 
     KD3_INLINE std::expected<RangeResult, error_t>
     query_sphere_inline(const point_t center, scalar_t radius, std::span<payload_t> out) const noexcept {
-        return as_scalar().query_sphere_inline(center, radius, out);
+        return query_sphere(center, radius, out);
     }
 
     template <class Accept>
     std::expected<RangeResult, error_t>
     query_sphere_if(const point_t center, scalar_t radius, std::span<payload_t> out,
                     Accept&& accept) const noexcept {
-        return as_scalar().query_sphere_if(center, radius, out, static_cast<Accept&&>(accept));
+        if constexpr (simd_available()) {
+            const distance_t r = static_cast<distance_t>(radius);
+            return range_span_impl(detail::SphereRegion<Limits>{center, radius, r * r}, out,
+                                   static_cast<Accept&&>(accept));
+        } else {
+            return as_scalar().query_sphere_if(center, radius, out, static_cast<Accept&&>(accept));
+        }
     }
 
     template <class Accept>
     KD3_INLINE std::expected<RangeResult, error_t>
     query_sphere_if_inline(const point_t center, scalar_t radius, std::span<payload_t> out,
                            Accept&& accept) const noexcept {
-        return as_scalar().query_sphere_if_inline(center, radius, out, static_cast<Accept&&>(accept));
+        return query_sphere_if(center, radius, out, static_cast<Accept&&>(accept));
     }
 
     /// @}
 
 private:
+    /// @brief Emit one already-accepted-candidate lane (padding and filter checked).
+    template <class Accept, class Sink>
+    KD3_INLINE void range_emit(size_t i, const LeafBucket& b, Accept& accept, Sink& sink,
+                               size_t& found, bool& stopped) const noexcept {
+        payload_t id = Limits::INF_IDX;
+        if constexpr (cfg.has_payload == cfg_t::has_payload_t::INDEX) {
+            if (b.ids[i] == Limits::INF_IDX) return;
+            id = b.ids[i];
+        } else {
+            if (b.coords[0][i] == Limits::INF) return;
+        }
+
+        point_t p;
+        for (size_t d = 0; d < Limits::D; ++d) p[d] = b.coords[d][i];
+
+        if constexpr (!detail::accept_all_predicate<Accept>) {
+            if (!accept(id, p)) return;
+        }
+
+        ++found;
+        if (!this->ScalarView::template invoke_sink(sink, id, p)) stopped = true;
+    }
+
+    template <class Accept, class Sink>
+    KD3_INLINE void range_emit_mask(unsigned mask, size_t base, const LeafBucket& b,
+                                    Accept& accept, Sink& sink, size_t& found,
+                                    bool& stopped) const noexcept {
+        while (mask != 0u && !stopped) {
+            const unsigned lane = static_cast<unsigned>(std::countr_zero(mask));
+            mask &= mask - 1u;
+            range_emit(base + lane, b, accept, sink, found, stopped);
+        }
+    }
+
+    /// @brief SIMD leaf prefilter for box / sphere regions, then per-lane emit.
+    template <size_t W, class Region, class Accept, class Sink>
+    KD3_INLINE void range_leaf(const LeafBucket& b, const Region& region, Accept& accept,
+                               Sink& sink, size_t& found, bool& stopped) const noexcept {
+        constexpr size_t D = Limits::D;
+        constexpr size_t L = cfg.leaf_size;
+        size_t i = 0;
+
+        if constexpr (std::is_same_v<Region, detail::BoxRegion<Limits>>) {
+#if defined(KD3_SIMD_AVX2)
+            if constexpr (W == 8) {
+                __m256 vlo[D], vhi[D];
+                for (size_t d = 0; d < D; ++d) {
+                    vlo[d] = _mm256_set1_ps(static_cast<float>(region.bmin[d]));
+                    vhi[d] = _mm256_set1_ps(static_cast<float>(region.bmax[d]));
+                }
+                for (; i + 8 <= L; i += 8) {
+                    __m256 inside = _mm256_castsi256_ps(_mm256_set1_epi32(-1));
+                    for (size_t d = 0; d < D; ++d) {
+                        const __m256 c = _mm256_loadu_ps(&b.coords[d][i]);
+                        inside = _mm256_and_ps(inside, _mm256_cmp_ps(c, vlo[d], _CMP_GE_OS));
+                        inside = _mm256_and_ps(inside, _mm256_cmp_ps(c, vhi[d], _CMP_LE_OS));
+                    }
+                    const unsigned mask = static_cast<unsigned>(_mm256_movemask_ps(inside));
+                    range_emit_mask(mask, i, b, accept, sink, found, stopped);
+                    if (stopped) return;
+                }
+            }
+#endif
+#if defined(KD3_SIMD_AVX512)
+            if constexpr (W == 16) {
+                __m512 vlo[D], vhi[D];
+                for (size_t d = 0; d < D; ++d) {
+                    vlo[d] = _mm512_set1_ps(static_cast<float>(region.bmin[d]));
+                    vhi[d] = _mm512_set1_ps(static_cast<float>(region.bmax[d]));
+                }
+                for (; i + 16 <= L; i += 16) {
+                    __mmask16 inside = static_cast<__mmask16>(~0u);
+                    for (size_t d = 0; d < D; ++d) {
+                        const __m512 c = _mm512_loadu_ps(&b.coords[d][i]);
+                        inside &= _mm512_cmp_ps_mask(c, vlo[d], _CMP_GE_OS);
+                        inside &= _mm512_cmp_ps_mask(c, vhi[d], _CMP_LE_OS);
+                    }
+                    range_emit_mask(static_cast<unsigned>(inside), i, b, accept, sink, found, stopped);
+                    if (stopped) return;
+                }
+            }
+#endif
+            for (; i < L && !stopped; ++i) {
+                point_t p;
+                for (size_t d = 0; d < D; ++d) p[d] = b.coords[d][i];
+                if (region.contains(p)) range_emit(i, b, accept, sink, found, stopped);
+            }
+        } else if constexpr (std::is_same_v<Region, detail::SphereRegion<Limits>>) {
+            alignas(64) float dists[L];
+            leaf_dists_wide<W>(b, region.center, dists);
+#if defined(KD3_SIMD_AVX2)
+            if constexpr (W == 8) {
+                const __m256 vr2 = _mm256_set1_ps(static_cast<float>(region.radius_sq));
+                for (; i + 8 <= L; i += 8) {
+                    const __m256 dv = _mm256_loadu_ps(&dists[i]);
+                    const unsigned mask = static_cast<unsigned>(
+                        _mm256_movemask_ps(_mm256_cmp_ps(dv, vr2, _CMP_LE_OS)));
+                    range_emit_mask(mask, i, b, accept, sink, found, stopped);
+                    if (stopped) return;
+                }
+            }
+#endif
+#if defined(KD3_SIMD_AVX512)
+            if constexpr (W == 16) {
+                const __m512 vr2 = _mm512_set1_ps(static_cast<float>(region.radius_sq));
+                for (; i + 16 <= L; i += 16) {
+                    const __m512 dv = _mm512_loadu_ps(&dists[i]);
+                    const __mmask16 mask = _mm512_cmp_ps_mask(dv, vr2, _CMP_LE_OS);
+                    range_emit_mask(static_cast<unsigned>(mask), i, b, accept, sink, found, stopped);
+                    if (stopped) return;
+                }
+            }
+#endif
+            for (; i < L && !stopped; ++i)
+                if (dists[i] <= static_cast<float>(region.radius_sq))
+                    range_emit(i, b, accept, sink, found, stopped);
+        } else {
+            for (; i < L && !stopped; ++i) {
+                point_t p;
+                for (size_t d = 0; d < D; ++d) p[d] = b.coords[d][i];
+                if (region.contains(p)) range_emit(i, b, accept, sink, found, stopped);
+            }
+        }
+    }
+
+    template <class Region, class Accept, class Sink>
+    KD3_INLINE std::expected<size_t, error_t>
+    range_impl(const Region& region, Accept&& accept, Sink&& sink) const noexcept {
+        if constexpr (!detail::accept_all_predicate<Accept>
+                      && cfg.has_payload != cfg_t::has_payload_t::INDEX)
+            return std::unexpected{error_t::NotSupported};
+        if (buckets.empty()) [[unlikely]] return std::unexpected{error_t::EmptyContainer};
+        if constexpr (requires(const Region& r) { r.empty(); }) {
+            if (region.empty()) return size_t{0};
+        }
+
+        size_t found = 0;
+        bool stopped = false;
+
+        struct RangeNode { size_t idx; };
+        RangeNode stack[cfg.max_stack_depth];
+        size_t stack_sz = 0;
+        stack[stack_sz++] = {0};
+
+        const size_t LEAF_THRESHOLD = buckets.size() - 1;
+        bool tight = false;
+        if constexpr (cfg.has_aabb) tight = node_boxes.size() >= 2 * buckets.size() - 1;
+        constexpr size_t W = simd_width();
+
+        while (stack_sz > 0 && !stopped) {
+            const size_t curr = stack[--stack_sz].idx;
+            if (tight && !region.intersects(node_boxes[curr])) continue;
+
+            if (curr >= LEAF_THRESHOLD) {
+                const LeafBucket& b = buckets[curr - LEAF_THRESHOLD];
+                range_leaf<W>(b, region, accept, sink, found, stopped);
+                continue;
+            }
+
+            const size_t left = 2 * curr + 1;
+            const size_t right = 2 * curr + 2;
+            if (tight) {
+                stack[stack_sz++] = {left};
+                stack[stack_sz++] = {right};
+            } else {
+                const uint16_t dim = get_dim(curr);
+                const scalar_t split = split_vals[curr];
+                const distance_t lo = region.bounds_lo(dim);
+                const distance_t hi = region.bounds_hi(dim);
+                const distance_t split_d = static_cast<distance_t>(split);
+                if (hi < split_d) {
+                    stack[stack_sz++] = {left};
+                } else if (lo > split_d) {
+                    stack[stack_sz++] = {right};
+                } else {
+                    stack[stack_sz++] = {right};
+                    stack[stack_sz++] = {left};
+                }
+            }
+        }
+
+        return found;
+    }
+
+    template <class Region, class Accept>
+    KD3_INLINE std::expected<RangeResult, error_t>
+    range_span_impl(const Region& region, std::span<payload_t> out,
+                    Accept&& accept) const noexcept {
+        if constexpr (cfg.has_payload != cfg_t::has_payload_t::INDEX) {
+            return std::unexpected{error_t::NotSupported};
+        } else {
+            const size_t cap = out.size();
+            size_t written = 0;
+            auto sink = [&](payload_t id, const point_t&) noexcept {
+                if (written < cap) out[written++] = id;
+                return true;
+            };
+            auto r = range_impl(region, static_cast<Accept&&>(accept), sink);
+            if (!r) return std::unexpected{r.error()};
+            return RangeResult{*r, written};
+        }
+    }
+
     template <bool WithPayload>
     KD3_INLINE void nn1_leaf_simd(const LeafBucket& b, const point_t target,
                                   distance_t& min_dist_sq, payload_t& best_id) const noexcept {
