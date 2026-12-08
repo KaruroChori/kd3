@@ -147,9 +147,9 @@ if custom_simd then
         end
         set_default(false)
 
-    target("range-avx-micro")
+    target("range-simd-micro")
         set_kind("binary")
-        add_files("benchmarks/range_avx.cpp")
+        add_files("benchmarks/range_simd.cpp")
         add_defines("KD3_USE_SIMD_QUERY")
         add_includedirs("include", {public=true})
         add_packages(omp_package)

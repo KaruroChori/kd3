@@ -1,15 +1,15 @@
 /// @file range_avx.cpp
-/// @brief Scalar vs AVX2/AVX-512 range leaf-scan microbenchmark.
+/// @brief Scalar vs SIMD (AVX2/AVX-512 or NEON) range leaf-scan microbenchmark.
 ///
 /// The same calibrated boxes and spheres are queried through the scalar
 /// `KdTreeView` and `KdTreeViewSIMD`. Traversal is shared in spirit; this
 /// isolates the bulk leaf prefilter. Results are checked for identical counts
 /// and id checksums, so a speedup is never a different-result artefact.
 ///
-/// Output is CSV: dim,layout,leaf,K,box_scalar_us,box_avx_us,box_speedup,
-/// sphere_scalar_us,sphere_avx_us,sphere_speedup,bad
+/// Output is CSV: dim,layout,leaf,K,box_scalar_us,box_simd_us,box_speedup,
+/// sphere_scalar_us,sphere_simd_us,sphere_speedup,bad
 ///
-/// Usage: xmake run range-avx-micro
+/// Usage: xmake run range-simd-micro
 
 #ifndef KD3_USE_SIMD_QUERY
 #define KD3_USE_SIMD_QUERY
@@ -191,8 +191,8 @@ void run_dim(const char* dim_label, std::size_t n, std::size_t nq, int reps) {
 }  // namespace
 
 int main() {
-    std::printf("dim,layout,leaf,K,box_scalar_us,box_avx_us,box_speedup,"
-                "sphere_scalar_us,sphere_avx_us,sphere_speedup,bad\n");
+    std::printf("dim,layout,leaf,K,box_scalar_us,box_simd_us,box_speedup,"
+                "sphere_scalar_us,sphere_simd_us,sphere_speedup,bad\n");
     run_dim<3>("3D", 65536, 256, 3);
     run_dim<5>("5D", 65536, 256, 3);
     return 0;
