@@ -1,0 +1,2 @@
+Noisy baseline, dual channel 3200MT/s
+Since this is my main workstation I find it hard to properly set it up for decent experimental conditions. But in general numbers are not that far off from what I can tell.

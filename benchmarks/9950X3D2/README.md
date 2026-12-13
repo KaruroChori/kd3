@@ -1,0 +1,1 @@
+Fix at max 87W power profile with some undervolting. Dual channel 5600MT/s

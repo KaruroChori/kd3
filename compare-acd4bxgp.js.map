@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/pages/compare.client.ts"],
+  "sourcesContent": [
+    "import { initHints } from \"@pages/ui/Hint\";\n\nfunction start() {\n  initHints();\n}\n\nif (document.readyState === \"loading\") {\n  document.addEventListener(\"DOMContentLoaded\", start);\n} else {\n  start();\n}\n"
+  ],
+  "mappings": "mCAEA,SAAS,CAAK,EAAG,CACf,EAAU,EAGZ,GAAI,SAAS,aAAe,UAC1B,SAAS,iBAAiB,mBAAoB,CAAK,EACnD,KACA,EAAM",
+  "debugId": "EDD3883E5325590664756E2164756E21",
+  "names": []
+}

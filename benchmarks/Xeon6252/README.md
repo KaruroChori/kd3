@@ -1,0 +1,1 @@
+Pinned to a single CPU in a dual socket system. Ram speed 2666MT/s, only 4 channels filled in with DDRAM, the other two were optane modules.

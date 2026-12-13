@@ -1,0 +1,5 @@
+function b(i,n,o){return i.getPropertyValue(n).trim()||o}function d(i,n){let o=/^#?([0-9a-f]{6})$/i.exec(i)??/^#?([0-9a-f]{6})$/i.exec(n);if(o){let u=o[1]??"000000";return[parseInt(u.slice(0,2),16),parseInt(u.slice(2,4),16),parseInt(u.slice(4,6),16)]}let s=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(i),g=/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(n),c=s??g;return[Number(c?.[1]??0),Number(c?.[2]??0),Number(c?.[3]??0)]}function a(){let i=getComputedStyle(document.documentElement),n=(o,s,g)=>b(i,o,b(i,s,g));return{background:n("--yo-bg","--bg","#d1cdb7"),panel:n("--yo-panel","--panel","#dcd8c0"),ink:n("--yo-ink","--text","#454138"),muted:n("--yo-muted","--muted","#6b6557"),green:n("--yo-green","--good","#3f7a3a"),red:n("--yo-red","--bad","#8a2f2f")}}function t(i,n,o="#000000"){let[s,g,c]=d(i,o);return`rgba(${s}, ${g}, ${c}, ${n})`}function e(i,n="#000000"){let[o,s,g]=d(i,n);return`vec3(${(o/255).toFixed(3)}, ${(s/255).toFixed(3)}, ${(g/255).toFixed(3)})`}function r(i,n="#000000"){let[o,s,g]=d(i,n);return[o/255,s/255,g/255]}
+export{a,t,e,r};
+
+//# debugId=95D5F65D484C8C6164756E2164756E21
+//# sourceMappingURL=index-29jkrk5h.js.map
