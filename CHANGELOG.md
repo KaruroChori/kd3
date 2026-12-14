@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-14
+
+### Added
+
+- Box and sphere range queries with buffered, visitor and `_if` variants, plus AVX2/AVX-512 and NEON kernels.
+
 ## [1.7.0] - 2026-12-05
 
 ### Added
