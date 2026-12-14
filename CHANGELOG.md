@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-14
+
+### Fixed
+
+- Clang compilation of SIMD range queries.
+
 ## [1.8.0] - 2026-12-14
 
 ### Added

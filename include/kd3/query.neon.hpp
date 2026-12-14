@@ -807,7 +807,7 @@ private:
         }
 
         ++found;
-        if (!this->ScalarView::template invoke_sink(sink, id, p)) stopped = true;
+        if (!this->ScalarView::template invoke_sink<Sink>(sink, id, p)) stopped = true;
     }
 
     template <class Accept, class Sink>
