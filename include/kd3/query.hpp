@@ -173,7 +173,7 @@ struct limits{
     struct KnnResult {
         distance_t dist_sq;
         payload_t payload_id;
-        bool operator<(const KnnResult& o) const { return dist_sq < o.dist_sq; }
+        KD3_HD bool operator<(const KnnResult& o) const { return dist_sq < o.dist_sq; }
     };
 
     /// @brief Outcome of a buffered range query.
