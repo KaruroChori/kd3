@@ -126,7 +126,8 @@ static void run_filtered_case(std::uint32_t seed, std::size_t n, std::size_t nq,
 }
 
 template <class Limits, kd3::cfg_t Cfg>
-static void run_case(std::uint32_t seed, std::size_t n, std::size_t nq, std::size_t k) {
+static void run_case(std::uint32_t seed, std::size_t n, std::size_t nq, std::size_t k,
+                     bool check_extremes = true) {
     using Tree = kd3::KdTree<Limits, Cfg>;
     using Simd = kd3::KdTreeViewSIMD<Limits, Cfg>;
     static_assert(Simd::native_simd_width() == 0 || Simd::int_simd_available(),
@@ -194,11 +195,15 @@ static void run_case(std::uint32_t seed, std::size_t n, std::size_t nq, std::siz
     };
 
     for (const auto& t : qs) check(t);
-    for (const auto& t : extra) check(t);
+    if (check_extremes) {
+        for (const auto& t : extra) check(t);
+    }
 }
 
 using I16x3 = kd3::limits<std::int16_t, 3, std::int64_t, std::uint32_t>;
 using I16x2 = kd3::limits<std::int16_t, 2, std::int64_t, std::uint32_t>;
+using I16x3_32 = kd3::limits<std::int16_t, 3, std::int32_t, std::uint32_t>;
+using I16x2_32 = kd3::limits<std::int16_t, 2, std::int32_t, std::uint32_t>;
 using I8x3 = kd3::limits<std::int8_t, 3, std::int32_t, std::uint32_t>;
 using I32x3 = kd3::limits<std::int32_t, 3, std::int64_t, std::uint32_t>;
 
@@ -215,6 +220,16 @@ TEST_CASE("fixed: int16 3D 1-NN/distance2/k-NN match brute force (plane + aabb)"
 TEST_CASE("fixed: k larger than n returns exactly n results") {
     run_case<I16x3, {.leaf_size = 8, .has_aabb = false}>(77u, 3, 20, 10);
     run_case<I16x3, {.leaf_size = 8, .has_aabb = true}>(78u, 5, 20, 32);
+}
+
+
+TEST_CASE("fixed: int16 with int32 accumulator uses 8/16-wide SIMD path") {
+    for (std::size_t n : {1u, 5u, 40u, 1000u}) {
+        run_case<I16x3_32, {.leaf_size = 16, .has_aabb = false}>(501u + static_cast<std::uint32_t>(n), n, 20, 8, false);
+        run_case<I16x3_32, {.leaf_size = 16, .has_aabb = true}>(502u + static_cast<std::uint32_t>(n), n, 20, 8, false);
+        run_case<I16x3_32, {.leaf_size = 8, .has_aabb = true}>(503u + static_cast<std::uint32_t>(n), n, 20, 4, false);
+    }
+    run_case<I16x2_32, {.leaf_size = 8, .has_aabb = true}>(504u, 300, 20, 5, false);
 }
 
 TEST_CASE("fixed: int8 3D with int32 accumulator") {

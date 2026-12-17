@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.3] - 2026-12-17
+
+### Fixed
+
+- Fixed-point AVX2/AVX-512 leaf kernels for `int16_t` keys with 32-bit distance accumulators now process 8/16 points per vector instead of falling back to the 4-wide 64-bit widening path.
+
 ## [1.8.2] - 2026-12-15
 
 ### Fixed

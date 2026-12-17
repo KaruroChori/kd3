@@ -1442,33 +1442,70 @@ private:
             }
 #endif
         } else {
+            // int16_t keys.
 #if defined(KD3_SIMD_AVX512)
-            for (; i + 8 <= L; i += 8) {
-                __m512i acc = _mm512_setzero_si512();
-                for (size_t d = 0; d < D; ++d) {
-                    const __m512i c = simd_detail::load8_i64<scalar_t>(&b.coords[d][i]);
-                    const __m512i diff = _mm512_sub_epi64(
-                        c, _mm512_set1_epi64(static_cast<long long>(target[d])));
-                    acc = _mm512_add_epi64(acc, _mm512_mul_epi32(diff, diff));
+            if constexpr (sizeof(distance_t) <= 4) {
+                // 16 points per 512-bit vector (32-bit accumulators).
+                for (; i + 16 <= L; i += 16) {
+                    __m512i acc = _mm512_setzero_si512();
+                    for (size_t d = 0; d < D; ++d) {
+                        const __m256i v16 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(&b.coords[d][i]));
+                        const __m512i c = _mm512_cvtepi16_epi32(v16);
+                        const __m512i diff =
+                            _mm512_sub_epi32(c, _mm512_set1_epi32(static_cast<int>(target[d])));
+                        acc = _mm512_add_epi32(acc, _mm512_mullo_epi32(diff, diff));
+                    }
+                    alignas(64) int tmp[16];
+                    _mm512_storeu_si512(reinterpret_cast<void*>(tmp), acc);
+                    for (size_t j = 0; j < 16; ++j)
+                        dists[i + j] = static_cast<distance_t>(tmp[j]);
                 }
-                alignas(64) long long tmp[8];
-                _mm512_storeu_si512(reinterpret_cast<void*>(tmp), acc);
-                for (size_t j = 0; j < 8; ++j)
-                    dists[i + j] = static_cast<distance_t>(tmp[j]);
+            } else {
+                for (; i + 8 <= L; i += 8) {
+                    __m512i acc = _mm512_setzero_si512();
+                    for (size_t d = 0; d < D; ++d) {
+                        const __m512i c = simd_detail::load8_i64<scalar_t>(&b.coords[d][i]);
+                        const __m512i diff = _mm512_sub_epi64(
+                            c, _mm512_set1_epi64(static_cast<long long>(target[d])));
+                        acc = _mm512_add_epi64(acc, _mm512_mul_epi32(diff, diff));
+                    }
+                    alignas(64) long long tmp[8];
+                    _mm512_storeu_si512(reinterpret_cast<void*>(tmp), acc);
+                    for (size_t j = 0; j < 8; ++j)
+                        dists[i + j] = static_cast<distance_t>(tmp[j]);
+                }
             }
 #elif defined(KD3_SIMD_AVX2)
-            for (; i + 4 <= L; i += 4) {
-                __m256i acc = _mm256_setzero_si256();
-                for (size_t d = 0; d < D; ++d) {
-                    const __m256i c = simd_detail::load4_i64<scalar_t>(&b.coords[d][i]);
-                    const __m256i diff = _mm256_sub_epi64(
-                        c, _mm256_set1_epi64x(static_cast<long long>(target[d])));
-                    acc = _mm256_add_epi64(acc, _mm256_mul_epi32(diff, diff));
+            if constexpr (sizeof(distance_t) <= 4) {
+                // 8 points per 256-bit vector, 32-bit lanes.
+                for (; i + 8 <= L; i += 8) {
+                    __m256i acc = _mm256_setzero_si256();
+                    for (size_t d = 0; d < D; ++d) {
+                        const __m128i v8 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&b.coords[d][i]));
+                        const __m256i c = _mm256_cvtepi16_epi32(v8);
+                        const __m256i diff =
+                            _mm256_sub_epi32(c, _mm256_set1_epi32(static_cast<int>(target[d])));
+                        acc = _mm256_add_epi32(acc, _mm256_mullo_epi32(diff, diff));
+                    }
+                    alignas(32) int tmp[8];
+                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(tmp), acc);
+                    for (size_t j = 0; j < 8; ++j)
+                        dists[i + j] = static_cast<distance_t>(tmp[j]);
                 }
-                alignas(32) long long tmp[4];
-                _mm256_storeu_si256(reinterpret_cast<__m256i*>(tmp), acc);
-                for (size_t j = 0; j < 4; ++j)
-                    dists[i + j] = static_cast<distance_t>(tmp[j]);
+            } else {
+                for (; i + 4 <= L; i += 4) {
+                    __m256i acc = _mm256_setzero_si256();
+                    for (size_t d = 0; d < D; ++d) {
+                        const __m256i c = simd_detail::load4_i64<scalar_t>(&b.coords[d][i]);
+                        const __m256i diff = _mm256_sub_epi64(
+                            c, _mm256_set1_epi64x(static_cast<long long>(target[d])));
+                        acc = _mm256_add_epi64(acc, _mm256_mul_epi32(diff, diff));
+                    }
+                    alignas(32) long long tmp[4];
+                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(tmp), acc);
+                    for (size_t j = 0; j < 4; ++j)
+                        dists[i + j] = static_cast<distance_t>(tmp[j]);
+                }
             }
 #endif
         }
