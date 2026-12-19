@@ -59,7 +59,8 @@ struct GlslConfig {
     uint32_t binding_bks = 2;
     uint32_t binding_boxes = 3;
     uint32_t max_k = 8;
-    uint32_t max_stack_depth =48*2;
+    // 0 = use tree cfg_t::max_stack_depth; non-zero overrides the generated shader stack.
+    uint32_t max_stack_depth = 0;
     uint32_t bucket_align_words = 0;
     bool split_dims_as_u32_pairs = false;
 };
@@ -565,6 +566,11 @@ std::string generate_glsl(const std::string& ns="kd3"){
     static_assert(std::is_same_v<typename Limits::scalar_t,float> && std::is_same_v<typename Limits::distance_t,float>, "Generation of GLSL shader only allowed for float for now");
     static_assert(std::is_same_v<typename Limits::payload_t,uint32_t>, "Generation of GLSL shader only allowed for uint32_t index/payload for now");
 
+    const size_t tree_stack_depth = cfg.max_stack_depth;
+    const uint32_t stack_depth = glsl_cfg.max_stack_depth != 0
+        ? glsl_cfg.max_stack_depth
+        : static_cast<uint32_t>(tree_stack_depth);
+
     return generate_glsl_dyn({
         .prefix=ns,
         .binding_vals=glsl_cfg.binding_vals,
@@ -578,7 +584,7 @@ std::string generate_glsl(const std::string& ns="kd3"){
 
         .leaf_size = cfg.leaf_size,
         .has_payload = cfg.has_payload,
-        .max_stack_depth=cfg.max_stack_depth,
+        .max_stack_depth=stack_depth,
         .simd_parallelism=cfg.simd_parallelism,
         .bucket_align_words=glsl_cfg.bucket_align_words,
         .split_dims_as_u32_pairs=glsl_cfg.split_dims_as_u32_pairs,

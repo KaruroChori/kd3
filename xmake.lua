@@ -98,7 +98,7 @@ target("c-interface")
 target("tests")
     set_kind("binary")
     add_files("tests/main.cpp", "tests/build.cpp", "tests/query_scalar_float.cpp",
-              "tests/query_range.cpp", "tests/c_api.cpp")
+              "tests/query_range.cpp", "tests/c_api.cpp", "tests/glsl.cpp")
     add_includedirs("include", {public=true})
     add_packages(omp_package)
     add_packages("doctest")
