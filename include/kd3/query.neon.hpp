@@ -355,7 +355,7 @@ protected:
                 if constexpr (detail::accept_all_predicate<Accept>)
                     ray_leaf_simd<WithIndex>(b, ro, rd, inv_rd_len_sq, radius_sq, eps,
                                              best_t, best_id, hit);
-                else
+                else if constexpr (cfg.has_payload == cfg_t::has_payload_t::INDEX)
                     ray_leaf_simd_if<WithIndex>(b, ro, rd, inv_rd_len_sq, radius_sq, eps,
                                                 best_t, best_id, hit, accept);
                 continue;
@@ -997,7 +997,7 @@ private:
             for (int k = 0; k < 4; ++k) {
                 if (mins[k] < min_dist_sq) {
                     min_dist_sq = mins[k];
-                    if constexpr (WithPayload) best_id = b.ids[idxs[k]];
+                    if constexpr (WithPayload && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[idxs[k]];
                 }
             }
         }
@@ -1010,7 +1010,7 @@ private:
             }
             if (dsq < min_dist_sq) {
                 min_dist_sq = dsq;
-                if constexpr (WithPayload) best_id = b.ids[i];
+                if constexpr (WithPayload && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[i];
             }
         }
 #endif
@@ -1070,7 +1070,7 @@ private:
             for (int k = 0; k < 4; ++k) {
                 if (mins[k] < best_t) {
                     best_t = mins[k];
-                    if constexpr (WithIndex) best_id = b.ids[idxs[k]];
+                    if constexpr (WithIndex && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[idxs[k]];
                     hit = true;
                 }
             }
@@ -1090,7 +1090,7 @@ private:
                 }
                 if (dist_sq <= radius_sq + eps) {
                     best_t = t;
-                    if constexpr (WithIndex) best_id = b.ids[i];
+                    if constexpr (WithIndex && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[i];
                     hit = true;
                 }
             }
@@ -1257,7 +1257,7 @@ private:
             }
             if (dists[i] < min_dist_sq) {
                 min_dist_sq = dists[i];
-                if constexpr (WithPayload) best_id = b.ids[i];
+                if constexpr (WithPayload && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[i];
             }
         }
     }

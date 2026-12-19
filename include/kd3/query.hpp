@@ -112,6 +112,25 @@ using accept_all_t = std::remove_cvref_t<decltype(accept_all)>;
 template <class T>
 concept accept_all_predicate = std::same_as<std::remove_cvref_t<T>, accept_all_t>;
 
+/// @brief Optional per-leaf payload storage with no footprint when disabled.
+///
+/// The enabled specialization keeps the original contiguous payload array, so
+/// bucket layout and device buffers are unchanged. The disabled specialization
+/// is empty and only provides a safety fallback for discarded/dead accesses.
+template <bool Enabled, class T, size_t N>
+struct payload_ids {
+    constexpr T operator[](size_t) const noexcept { return std::numeric_limits<T>::max(); }
+    constexpr T operator[](size_t) noexcept { return std::numeric_limits<T>::max(); }
+};
+
+template <class T, size_t N>
+struct payload_ids<true, T, N> {
+    T ids[N];
+
+    constexpr T& operator[](size_t i) noexcept { return ids[i]; }
+    constexpr const T& operator[](size_t i) const noexcept { return ids[i]; }
+};
+
 }  // namespace detail
 
 template<typename Scalar, size_t Dims = 3, typename Distance=float, typename Payload=uint32_t>
@@ -209,7 +228,7 @@ struct cfg_t{
     size_t max_stack_depth = 48*2;
     size_t thres_thread = 10'000;
     size_t leaf_size = simd_parallelism*4;
-    enum has_payload_t{NONE, INDEX, OTHER} has_payload= has_payload_t::INDEX;
+    enum has_payload_t{NONE, INDEX} has_payload= has_payload_t::INDEX;
     /// Store a tight AABB per subtree at build time, so far-from-data queries can
     /// discard whole subtrees with one point-to-box test instead of plane tests only.
     /// Default enabled.
@@ -403,7 +422,8 @@ public:
     /// @brief A bucket representing a leaf node in the kd-tree containing multiple points.
     struct LeafBucket {
         alignas(detail::min<size_t>(64, cfg.simd_parallelism*8)) scalar_t coords[Limits::D][cfg.leaf_size];
-        payload_t ids[cfg.has_payload!=cfg_t::has_payload_t::NONE?cfg.leaf_size:0];
+        [[no_unique_address]] detail::payload_ids<cfg.has_payload == cfg_t::has_payload_t::INDEX,
+                                                  payload_t, cfg.leaf_size> ids;
     };
 
     /// @brief Tight axis-aligned bounding box of one subtree, indexed by node index.
@@ -504,7 +524,8 @@ protected:
                                 if constexpr (WithPayload) best_id = b.ids[i];
                             }
                         }
-                    } else if constexpr (WithPayload) {
+                    } else if constexpr (WithPayload
+                                         && cfg.has_payload == cfg_t::has_payload_t::INDEX) {
                         distance_t leaf_min = std::numeric_limits<distance_t>::max();
                         for (size_t i = 0; i < cfg.leaf_size; ++i)
                             if (dists[i] < leaf_min) leaf_min = dists[i];
@@ -518,7 +539,7 @@ protected:
                         for (size_t i = 0; i < cfg.leaf_size; ++i)
                             if (dists[i] < min_dist_sq) min_dist_sq = dists[i];
                     }
-                } else {
+                } else if constexpr (cfg.has_payload == cfg_t::has_payload_t::INDEX) {
                     for (size_t i = 0; i < cfg.leaf_size; ++i) {
                         if (b.ids[i] == Limits::INF_IDX) continue;
                         if (dists[i] >= min_dist_sq) continue;
@@ -864,12 +885,13 @@ protected:
                         // grows and tf only shrinks, so the final interval is
                         // empty iff an intermediate one was.
                         if (tn[i] > tf[i] || tn[i] >= best_t) continue;
-                        if constexpr (!detail::accept_all_predicate<Accept>) {
+                        if constexpr (!detail::accept_all_predicate<Accept>
+                                          && cfg.has_payload == cfg_t::has_payload_t::INDEX) {
                             if (b.ids[i] == Limits::INF_IDX) continue;
                             if (!accept(b.ids[i], ro, rd)) continue;
                         }
                         best_t = tn[i];
-                        if constexpr (WithIndex) best_id = b.ids[i];
+                        if constexpr (WithIndex && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[i];
                         hit = true;
                     }
                 } else if constexpr (cfg.simd_parallelism > 1) {
@@ -892,12 +914,13 @@ protected:
 
                     for (size_t i = 0; i < cfg.leaf_size; ++i) {
                         if (ts[i] >= 0.0f && ts[i] < best_t && ds[i] <= radius_sq + eps) {
-                            if constexpr (!detail::accept_all_predicate<Accept>) {
+                            if constexpr (!detail::accept_all_predicate<Accept>
+                                              && cfg.has_payload == cfg_t::has_payload_t::INDEX) {
                                 if (b.ids[i] == Limits::INF_IDX) continue;
                                 if (!accept(b.ids[i], ro, rd)) continue;
                             }
                             best_t = ts[i];
-                            if constexpr (WithIndex) best_id = b.ids[i];
+                            if constexpr (WithIndex && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[i];
                             hit = true;
                         }
                     }
@@ -918,12 +941,13 @@ protected:
                                 dist_sq += diff * diff;
                             }
                             if (dist_sq <= radius_sq + eps) {
-                                if constexpr (!detail::accept_all_predicate<Accept>) {
+                                if constexpr (!detail::accept_all_predicate<Accept>
+                                                  && cfg.has_payload == cfg_t::has_payload_t::INDEX) {
                                     if (b.ids[i] == Limits::INF_IDX) continue;
                                     if (!accept(b.ids[i], ro, rd)) continue;
                                 }
                                 best_t = t;
-                                if constexpr (WithIndex) best_id = b.ids[i];
+                                if constexpr (WithIndex && cfg.has_payload == cfg_t::has_payload_t::INDEX) best_id = b.ids[i];
                                 hit = true;
                             }
                         }
@@ -1086,15 +1110,17 @@ protected:
                 const distance_t bound_now =
                     heap_size < k ? Limits::INF2 : buffer.front().dist_sq;
                 if constexpr (detail::accept_all_predicate<Accept>) {
-                    constexpr bool skip_pad = std::is_integral_v<scalar_t>;
-                    if (leaf_min < bound_now)
-                        for (size_t i = 0; i < cfg.leaf_size; ++i) {
-                            if constexpr (skip_pad) {
-                                if (b.ids[i] == Limits::INF_IDX) continue;
+                    if constexpr (cfg.has_payload == cfg_t::has_payload_t::INDEX) {
+                        constexpr bool skip_pad = std::is_integral_v<scalar_t>;
+                        if (leaf_min < bound_now)
+                            for (size_t i = 0; i < cfg.leaf_size; ++i) {
+                                if constexpr (skip_pad) {
+                                    if (b.ids[i] == Limits::INF_IDX) continue;
+                                }
+                                push_heap(dists[i], b.ids[i]);
                             }
-                            push_heap(dists[i], b.ids[i]);
-                        }
-                } else {
+                    }
+                } else if constexpr (cfg.has_payload == cfg_t::has_payload_t::INDEX) {
                     if (leaf_min < bound_now)
                         for (size_t i = 0; i < cfg.leaf_size; ++i) {
                             if (b.ids[i] == Limits::INF_IDX) continue;
@@ -1659,15 +1685,8 @@ public:
 }
 
 #ifdef KD3_USE_SIMD_QUERY
-  #if (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)) \
-      && __has_include("query.avx.hpp")
-    #include "query.avx.hpp"
-    #define KD3_SIMD_QUERY_AVAILABLE 1
-  #elif (defined(__aarch64__) || defined(_M_ARM64)) \
-      && __has_include("query.neon.hpp")
-    #include "query.neon.hpp"
-    #define KD3_SIMD_QUERY_AVAILABLE 1
-  #else
+  #include "query.simd.hpp"
+  #if !defined(KD3_SIMD_QUERY_AVAILABLE)
     #warning "KD3_USE_SIMD_QUERY is set but no SIMD backend matches this target; using the scalar view"
   #endif
 #endif

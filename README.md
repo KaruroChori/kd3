@@ -10,7 +10,7 @@ It is not the most complete nor the most flexible library out there, but it is w
 - **Extremely fast!** Like for real! k-NN queries in most scenarios are significantly faster compared to [nanoflann](https://github.com/jlblancoc/nanoflann), please check the complete [benchmarking docs](./docs/FAQS.md) for a comparative overview.
 - **Trivially Offloadable:** queries are executed through a non-owning `KdTreeView`, making the search logic trivially copyable and perfectly suited for GPU offloading, embedded computing and storage via memory mapped files.
 - **Highly compatible:** `query.hpp` can compile for C++23, CUDA, OpenMP, [vcc](https://shady-gang.github.io/vcc/) and virtually any embedded freestanding target. 
-- **SIMD Optimized:** tree leaves are formatted as Structure-of-Arrays (SoA), allowing distance calculations to be fully vectorized in bulk. We offer custom kernels for several platorms.
+- **SIMD Optimized:** tree leaves are formatted as Structure-of-Arrays (SoA), allowing distance calculations to be fully vectorized in bulk. We offer custom kernels for several platforms.
 - **Predicate-Constrained Queries:** `_if` variants of query functions, to filter candidates inside traversal instead of post-filtering results.
 - **Zero-Allocation:** traversal uses a bounded local stack and in-place buffer manipulation. Building can work on statically allocated buffers, and the tree size is deterministically determined by construction. No `std::vector` polluting your codebase (but we have utility wrappers using dynamic memory if desired).  
 - **C-API Available:** a C interface wrapper is provided for FFI integration, in the shape of an STB-like library.
@@ -143,7 +143,7 @@ If you want to try out something else, or if you don't trust your end user to ha
 The only other dependency is having OpenMP support on your system, or at the very least a [stub replacement](https://github.com/KaruroChori/omp-stub).  
 `query.hpp` is designed work even in a freestanding device, with no runtime dependency from the C++ standard library (but some header-only utils are used)
 
-`kd3` requires C++23 to compile; it should be triavial to make it compatible with C++20, but honestly I cannot be bothered.
+`kd3` requires C++23 to compile; it should be trivial to make it compatible with C++20, but honestly I cannot be bothered.
 
 `kd3` requires lua for some optional scripts in the validation/benchmarking utilities. It also makes use of external datasets which are not shipped as part of this repo, and that the licence of this repo does not cover.
 
@@ -194,7 +194,7 @@ This runs a leaf-size by tree-size characterization over uniform random points a
 
 `sweep` and `benchmarks.comparative` both query through the "scalar" `KdTree` path. They do **not** use the hand-written SIMD `KdTreeViewSIMD`; that view is measured separately by the microbenchmarks and `leafscenes`.
 
-SIMD is experimental and not a blanket win: the best leaf size and the scalar/SIMD crossover depend on the query and data distribution, 1-NN can lose to scalar, and the register-resident k-NN kernel only applies to a limited `k` range (AVX2 4–8, AVX-512 8–16, NEON 4). See [docs/optimizing.md](./docs/optimizing.md) before switching a workload to it.
+SIMD is experimental and not a blanket win: the best leaf size and the scalar/SIMD crossover depend on the query and data distribution, 1-NN can lose to scalar, and the register-resident k-NN kernel only applies to a limited `k` range (AVX2 4–8, AVX-512 8–16, NEON 4). See [docs/optimizing.md](./docs/optimizing.md) and the [SIMD/performance support map](./docs/simd-support.md) before switching a workload to it.
 
 For proper benchmarking against structured synthetic distributions and real-world point clouds (Stanford scans, GeoNames cities, LiDAR tiles) instead of uniform random points:
 
@@ -247,5 +247,5 @@ Feel free to contact me if you need a different arrangement for your application
 [^1]: Yes you are allowed to throw up.
 [^2]: Unlike most of my other projects, GPU support here is via a custom GLSL implementation and OpenGL context, but it might be not the [best choice](./docs/gpu-cheatsheet.md) 😊.
 [^3]: The plan is to avoid shipping glsl files to be imported, but to add a script (also invokable via CLI) to generate them, so to allow more freedom in integration.
-[^4]: Experimental! And less configurable compared to the implementation on host. It is possible this will break in future releases as I might be interested exporing [slang](https://shader-slang.org/). It can be compiled to spirv via [glslc](https://github.com/google/shaderc) and run on vulkan for a significant boost in performance on some platforms.
+[^4]: Experimental! And less configurable compared to the implementation on host. It is possible this will break in future releases as I might be interested exploring [slang](https://shader-slang.org/). It can be compiled to spirv via [glslc](https://github.com/google/shaderc) and run on vulkan for a significant boost in performance on some platforms.
 [^5]: The dataset is sourced externally and converted before in a more raw binary for consumption.

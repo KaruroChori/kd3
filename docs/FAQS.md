@@ -1,6 +1,6 @@
 > What about BVH-trees / octrees?
 
-There are some sister libraries covering other tree types (but they have not been made public jet, ask me if you have any specific interest in that regard).  
+There are some sister libraries covering other tree types (but they have not been made public yet, ask me if you have any specific interest in that regard).  
 See [bvh3](https://github.com/karurochori/bvh3) and [oc3](https://github.com/karurochori/oc3) and [kino](https://github.com/karurochori/kino) for high dimensional vector spaces.  
 
 At some point I considered consolidating them all in a single library, but as their public interface did not 100% overlap, I decided to keep the separate. Still, the overall design principles and structures are preserved.

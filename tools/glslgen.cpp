@@ -20,7 +20,7 @@ static void print_usage(const char *prog) {
         "  --prefix STR           Shader prefix (default: \"kd3\")\n"
         "  -D, --dimensions N     Dimensionality (2-4, default: 3)\n"
         "  --leaf-size N          Points per leaf (default: 32)\n"
-        "  --has-payload VAL      Payload type: NONE, INDEX, OTHER (default: INDEX)\n"
+        "  --has-payload VAL      Payload type: NONE or INDEX (default: INDEX)\n"
         "  --max-stack-depth N    Stack depth (default: 96)\n"
         "  --simd-parallelism N   SIMD parallelism (default: 1)\n"
         "  --bucket-align-words   N Bucket stride in words, 0 = derived from SIMD (default: 0)\n"
@@ -95,9 +95,8 @@ int main(int argc, char **argv) {
             const char *v = next();
             if (streq(v, "NONE"))       cfg.has_payload = kd3::cfg_t::has_payload_t::NONE;
             else if (streq(v, "INDEX")) cfg.has_payload = kd3::cfg_t::has_payload_t::INDEX;
-            else if (streq(v, "OTHER")) cfg.has_payload = kd3::cfg_t::has_payload_t::OTHER;
             else {
-                std::fprintf(stderr, "Invalid has-payload: %s (expect NONE, INDEX, or OTHER)\n", v);
+                std::fprintf(stderr, "Invalid has-payload: %s (expect NONE or INDEX)\n", v);
                 return 1;
             }
         } else if (streq(arg, "--max-stack-depth")) {

@@ -15,7 +15,7 @@ Guidance:
 - rule of thumb, keep leaves 1 element big to optimize GPU usage.
 - SIMD leaves are a separate tuning problem: the hand-written AVX2/AVX-512/NEON kernels can prefer a different leaf size than the scalar path, and the best value changes with the query family and the distribution. Profile the actual workload rather than assuming “longer is better”.
 - use the force inlined versions of all functions if you are worried about your compiler not doing it by itself; it can boost performance up to 10% in our tests.
-- if distance for the 1-NN is all you need, set the flag `has_index` to false; most functions will no longer work, but there is a meaningful improvement for the remaining specialized ones.
+- if distance for the 1-NN is all you need, set `cfg_t::has_payload` to `NONE`; most functions will no longer work, but there is a meaningful improvement for the remaining specialized ones.
 - set the openmp threads count (`OMP_NUM_THREADS`) for the visual demos with some breathing room for other tasks, else your basic operations get starved, unable to push frames out to the GPU.
 
 
@@ -29,12 +29,14 @@ Guidance:
 
 The two distributions can have identical point counts, so a synthetic volume-only benchmark does not predict surface raytracing. `benchmarks.leafscenes` sweeps both. Measure your own prototype scene before fixing a leaf size so that this choice is informed by your sampling needs.
 
-Also, consider the optimal leaf size for CPU is not the same as for GPU (which usually preferes 1 in most tested scenarios).
+Also, consider the optimal leaf size for CPU is not the same as for GPU (which usually prefers 1 in most tested scenarios).
 
 > Do we have some hyper-optimized kernels to go brr?
 
 If running on CPU, we have experimental SIMD kernels covering several common operations. At the moment we support AVX2/AVX-512 and AArch64 NEON; apologies to riscv lovers, but I do not have proper hardware to test this onto.  
 By default SIMD support is disabled as it is not nearly as tested, and it can lead to regressions in some scenarios. Please, build `kd3` with `--use_custom_simd=y` to enable them, or set the proper macro guards if including the library directly.
+
+A complete boolean map of backends, scalar types and query families is maintained in [simd-support.md](./simd-support.md).
 
 Please, notice that the current SIMD implementation only provides optimized code for the following k-NN k values:
 - AVX2: `4 ≤ k ≤ 8`
@@ -50,7 +52,7 @@ Not as fast as the hardware-accelerated BVH support on a 3090, but you knew that
 
 While more constrained, the GLSL shader itself can be trivially compiled into SPIRV and run within vulkan. With some minor runtime configuration it basically matches CUDA performance on my 3090.  
 On the same card instead, OpenGL caps around 50% of the baseline.  
-I want to stress this is very much platform specific. The integrated vega 8 GPU in my 3500U prefers OpenGL over Vulkan, so it is something you will have to meansure if it matters to you.  
+I want to stress this is very much platform specific. The integrated vega 8 GPU in my 3500U prefers OpenGL over Vulkan, so it is something you will have to measure if it matters to you.  
 
 As a footnote, [vcc](https://shady-gang.github.io/vcc/) is technically supported and compiles, but its performance are stupidly bad. Pretty much as bad as OpenMP via GCC. OpenMP via Clang is better, around 3/4 of CUDA if properly configured. 
 

@@ -137,7 +137,7 @@ typedef struct {
     uint32_t           max_k;
     uint32_t           D;
     uint32_t           leaf_size;
-    int32_t            has_payload;  /* 0=NONE, 1=INDEX, 2=OTHER */
+    int32_t            has_payload;  /* 0=NONE, 1=INDEX */
     int32_t            has_aabb;     /* 0 = off, 1 = on */
     uint32_t           max_stack_depth;
     uint32_t           simd_parallelism;
